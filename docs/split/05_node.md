@@ -225,6 +225,7 @@
     printConfig(initial_config);
 
     initDebugLog();
+    // 职责: 构造函数装配区: 创建 6 个订阅 / 12 个发布器 / 2 个定时器 / 2 个服务客户端 / 参数回调句柄
   }
 ```
 
@@ -332,6 +333,7 @@
       can_send_period_ms_,
       can_interface_.c_str(),
       can_id_);
+    // 职责: 把全部生效配置打印到日志 (含话题名与 CAN 状态)
   }
 ```
 
@@ -361,6 +363,7 @@
       std::chrono::milliseconds(
         std::max(1, static_cast<int>(std::lround(period_ms)))),
       std::bind(&RealtimePgmNode::motionTimerCallback, this));
+    // 职责: 按 motion_rate_hz_ 取消并重建 wall timer (频率热改)
   }
 ```
 
@@ -382,6 +385,7 @@ int main(int argc, char ** argv)
 
   rclcpp::shutdown();
   return 0;
+  // 职责: rclcpp::init -> 构造 RealtimePgmNode -> spin -> shutdown
 }
 ```
 
@@ -499,6 +503,7 @@ int main(int argc, char ** argv)
     odom_yaw_ = corrected_yaw;
     odom_received_ = true;
     odom_stamp_ = msg->header.stamp;
+    // 职责: 订阅 /Odometry: 解 yaw -> 位姿跳变检测并开启"拒绝窗口" -> 施加 map->odom 修正 -> 写车体位姿
   }
 ```
 
@@ -534,6 +539,7 @@ int main(int argc, char ** argv)
     // 本机到达时刻: 用于"路径新鲜度"监督 (见 motionTimerCallback 的
     // motion_plan_timeout_)。用本机时钟而非 header.stamp, 避免依赖 Nav2 侧的时间基准。
     motion_plan_recv_time_ = now();
+    // 职责: 缓存 Nav2 全局路径点 + 本机接收时刻 (新鲜度监督)
   }
 ```
 
@@ -567,6 +573,7 @@ int main(int argc, char ** argv)
     local_plan_received_ = true;
     // 到达时间用本机时钟: /local_plan 的 header.stamp 可能为 0, 不可用于超时判断
     local_plan_stamp_ = now();
+    // 职责: 缓存局部路径(少于 2 点丢弃), 接收时刻用本机时钟
   }
 ```
 
@@ -588,6 +595,7 @@ int main(int argc, char ** argv)
     // 新目标点: 清零"到达后位置校验"重试计数
     motion_goal_check_retry_ = 0;
     motion_goal_check_replan_ = false;
+    // 职责: 存网页 A* 终点 (x,y), 清零到达校验重试计数
   }
 ```
 
@@ -665,6 +673,7 @@ motionTimerCallback 是全文件最长函数（1483 行），按 `README.md` 拆
       renderDynamicObstaclePgm(dynamic_copy, config_copy);
       dynamic_image_published_ = dynamic_enabled;
     }
+    // 职责: 渲染定时器: 消费 导出/导入/清史 请求 -> 快照点云与配置 -> 分派 renderPgm / renderHistoryPgm / renderDynamicObstaclePgm
   }
 ```
 
@@ -1158,6 +1167,7 @@ motionTimerCallback 是全文件最长函数（1483 行），按 `README.md` 拆
       vy,
       plan.size(),
       local_plan_fresh ? "局部(避障)" : "全局(回退)");
+    // 职责: 运动主状态机: 按钮请求 -> 追击接管 -> 占点接管 -> 取路径(局部优先) -> A* 兜底 -> 正常跟随 -> 到点校验重试 -> 发帧
   }
 ```
 
@@ -1904,6 +1914,7 @@ motionTimerCallback 是全文件最长函数（1483 行），按 `README.md` 拆
     result.successful = true;
     result.reason = "参数更新成功";
     return result;
+    // 职责: 参数热更新: 拷影子变量 -> 逐参数解析 -> 集中校验 -> 分锁提交 -> 按需重建定时器/静态基准 -> 汇总日志
   }
 ```
 

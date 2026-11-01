@@ -249,6 +249,7 @@ cloudCallback 是全文件最强耦合点（4 把锁），建议先抽 tools/io 
       received_cloud_ = true;
       ++cloud_frames_;
     }
+    // 职责: 点云主流水线: 字段校验 -> 解析+isfinite -> 跳变拒绝窗丢弃 -> 位姿修正 -> 地图裁剪 -> 车体点级自过滤 -> 发自过滤点云 -> 动态障碍分离/绿层/清除环 -> 历史降采样 -> 调试日志 -> 入队
   }
 ```
 
@@ -281,6 +282,7 @@ cloudCallback 是全文件最强耦合点（4 把锁），建议先抽 tools/io 
     {
       history_.pop_front();
     }
+    // 职责: 按 history_duration 淘汰历史队列队首; 动态障碍模式下直接跳过
   }
 ```
 
@@ -417,6 +419,7 @@ cloudCallback 是全文件最强耦合点（4 把锁），建议先抽 tools/io 
         self_filtered,
         saved ? "已保存" : "未保存(关闭或达上限)");
     }
+    // 职责: 逐帧统计质心/包围盒, 判定点数突增与质心跳变, 写 CSV, 异常时落 PCD 快照
   }
 ```
 
@@ -520,6 +523,7 @@ cloudCallback 是全文件最强耦合点（4 把锁），建议先抽 tools/io 
         config.ymin,
         config.ymax);
     }
+    // 职责: 用冻结的静态基准掩码把"新出现的临时障碍点"从整帧中原地摘出
   }
 ```
 
@@ -600,6 +604,7 @@ cloudCallback 是全文件最强耦合点（4 把锁），建议先抽 tools/io 
         dynamic.push_back(point);
       }
     }
+    // 职责: 同判据但不改输入, 输出"整帧 - 基准占据"的动态点 (绿色层数据源)
   }
 ```
 
@@ -770,6 +775,7 @@ cloudCallback 是全文件最强耦合点（4 把锁），建议先抽 tools/io 
       config.resolution,
       history_copy.size(),
       baseline_hits);
+    // 职责: 锁定瞬间: 历史累积图按 history_min_hits 投票 + 并入成品图 + 扣车体 + baseline_dilate 膨胀 -> 基准栅格; 再膨胀 1 格得到配准评分容差掩码
   }
 ```
 
@@ -789,6 +795,7 @@ cloudCallback 是全文件最强耦合点（4 把锁），建议先抽 tools/io 
   {
     std::lock_guard<std::mutex> lock(pose_correction_mutex_);
     return pose_correction_;
+    // 职责: 加锁拷贝当前 map->odom 修正量
   }
 ```
 
@@ -816,6 +823,7 @@ cloudCallback 是全文件最强耦合点（4 把锁），建议先抽 tools/io 
       pose_correction_ = c;
     }
     publishPoseCorrection(c);
+    // 职责: (x,y,yaw) -> SE(3) 写入成员并广播
   }
 ```
 
@@ -843,6 +851,7 @@ cloudCallback 是全文件最强耦合点（4 把锁），建议先抽 tools/io 
     if (apply_pose_correction_) {
       publishPoseCorrection(c);
     }
+    // 职责: 置恒等修正; 仅 apply_pose_correction_ 为真时广播
   }
 ```
 
@@ -1131,6 +1140,7 @@ cloudCallback 是全文件最强耦合点（4 把锁），建议先抽 tools/io 
       "map->odom correction=(%.2f, %.2f, %.1f deg)",
       best_score, current_score, apply_x, apply_y, smooth_yaw * 180.0 / M_PI);
     return true;
+    // 职责: 2D 栅格配准: 粗搜(±range/步长) + 亚格细化 + 单帧速率限幅 + 滞回/EMA/死区; 失败计数达阈值触发全局重搜; 成功则 setPoseCorrection2D
   }
 ```
 
@@ -1165,6 +1175,7 @@ cloudCallback 是全文件最强耦合点（4 把锁），建议先抽 tools/io 
     for (auto & point : cloud) {
       transformPointByCorrection(point, correction);
     }
+    // 职责: 按 apply_pose_correction_ 二选一(自估 / 外部修正)后把整帧点云变换到 map 系
   }
 ```
 
@@ -1281,6 +1292,7 @@ cloudCallback 是全文件最强耦合点（4 把锁），建议先抽 tools/io 
       filtered_points,
       width,
       height);
+    // 职责: 单帧建图流程: 算尺寸 -> 累积点云 -> 扣车体 -> 膨胀 -> 转像素 -> 发 Image -> 写 PGM 文件
   }
 ```
 
@@ -1460,6 +1472,7 @@ cloudCallback 是全文件最强耦合点（4 把锁），建议先抽 tools/io 
       filtered_points,
       width,
       height);
+    // 职责: 历史多帧投票累积渲染 -> 占据比例暴涨检测(WARN) -> 发 Image -> 写 PGM
   }
 ```
 
@@ -1514,6 +1527,7 @@ cloudCallback 是全文件最强耦合点（4 把锁），建议先抽 tools/io 
       image_msg.data = pixels;
       dynamic_obstacle_image_publisher_->publish(image_msg);
     }
+    // 职责: 动态障碍栅格 -> 绿色层 Image 发布
   }
 ```
 
@@ -1638,6 +1652,7 @@ cloudCallback 是全文件最强耦合点（4 把锁），建议先抽 tools/io 
       get_logger(),
       "历史累计图已导出到 %s (栅格=%dx%d, 帧数=%zu, 点数=%zu)",
       dir.c_str(), width, height, history_copy.size(), filtered_points);
+    // 职责: 导出编排: 渲染历史图 + 写 PGM/YAML/BIN
   }
 ```
 
@@ -1752,6 +1767,7 @@ cloudCallback 是全文件最强耦合点（4 把锁），建议先抽 tools/io 
       RCLCPP_ERROR(get_logger(), "历史累计图导入失败: 目录中无有效文件 (%s)",
         dir.c_str());
     }
+    // 职责: 导入编排: 读 PGM/BIN -> 重建 history_ 与 imported_map_, 清 Nav2 代价图
   }
 ```
 
@@ -1780,6 +1796,7 @@ cloudCallback 是全文件最强耦合点（4 把锁），建议先抽 tools/io 
         pixels[index] = 0;
       }
     }
+    // 职责: 导入图占据格叠加到当前像素(仅覆盖未知格)
   }
 ```
 
@@ -1855,6 +1872,7 @@ cloudCallback 是全文件最强耦合点（4 把锁），建议先抽 tools/io 
 
     // 车体自身位置不应有障碍: 与其它渲染一致的方框扣除, 避免"自己挡自己"
     clearVehicleFootprint(occupancy, config, width, height);
+    // 职责: 合并占据栅格 = 历史累计 ∪ 动态障碍(同一 accumulateCloud/applyDilate 口径), 再扣车体方框; A* / 占点 / 追击共用
   }
 ```
 
@@ -1892,6 +1910,7 @@ cloudCallback 是全文件最强耦合点（4 把锁），建议先抽 tools/io 
     return planAstarToGoal(
       config, width, height, base_x, base_y,
       static_cast<double>(goal_x_), static_cast<double>(goal_y_), path);
+    // 职责: A* 入口: 把雷达位姿反推为车体中心, 以 Web 目标 goal_x_/goal_y_ 为终点调用 planAstarToGoal
   }
 ```
 
@@ -2232,6 +2251,7 @@ cloudCallback 是全文件最强耦合点（4 把锁），建议先抽 tools/io 
     }
 
     return path.size() >= 2;
+    // 职责: A* 核心: 建图 -> 膨胀 -> 障碍代价场 -> 八连通搜索 -> 回溯 -> 弧长抽稀
   }
 ```
 
@@ -2300,6 +2320,7 @@ cloudCallback 是全文件最强耦合点（4 把锁），建议先抽 tools/io 
 
     path = astar_cached_path_;
     return path.size() >= 2;
+    // 职责: 带限频的规划入口: 按时间或位移判断是否重规划, 否则复用缓存
   }
 ```
 
@@ -2515,6 +2536,7 @@ cloudCallback 是全文件最强耦合点（4 把锁），建议先抽 tools/io 
     publishHoldPointViz(center_x, center_y, target_x, target_y);
 
     return true;
+    // 职责: 占点主流程: 读参数 -> 建图 -> 聚簇 -> 仲裁最近威胁 -> 算站位点 -> 硬性间距自检 -> 跟随到站 -> 机动安全兜底 -> 记录状态 -> 发可视化
   }
 ```
 
@@ -2792,6 +2814,7 @@ cloudCallback 是全文件最强耦合点（4 把锁），建议先抽 tools/io 
     publishChaseTrack();
 
     return true;
+    // 职责: 追击主流程: 锁定/跟踪目标 -> 节流记录轨迹 -> 算环带站位点 -> 连线检查 -> A* 或直连跟随 -> 安全兜底 -> 记录 + 发布
   }
 ```
 
@@ -2836,6 +2859,7 @@ cloudCallback 是全文件最强耦合点（4 把锁），建议先抽 tools/io 
     {
       chase_track_.pop_front();
     }
+    // 职责: 把目标邻域(半径约 radius*1.5)内的 3D 点云连同时间戳追加到 chase_track_, 按时长淘汰
   }
 ```
 
@@ -3063,6 +3087,7 @@ cloudCallback 是全文件最强耦合点（4 把锁），建议先抽 tools/io 
     }
 
     return false;
+    // 职责: 跟随核心: 外参反推车体中心 -> 到达判定 -> 前视半平面最近点 -> 横向偏差保护 -> 梯形减速 -> 速度自适应 lookahead -> 弧长推进取前视点 -> 投影成车体系 (vx,vy) -> 写前视可视化
   }
 ```
 
@@ -3086,6 +3111,7 @@ cloudCallback 是全文件最强耦合点（4 把锁），建议先抽 tools/io 
       resolveAstarSpeed(), 0.0, kMotionMaxSpeed);
     return computeFollowCommand(
       plan, odom_x, odom_y, odom_yaw, vx, vy, cruise);
+    // 职责: A* 兜底路径跟随薄壳: 解析巡航速度后转调 computeFollowCommand
   }
 ```
 
@@ -3179,6 +3205,7 @@ cloudCallback 是全文件最强耦合点（4 把锁），建议先抽 tools/io 
         dist_end,
         resolveAstarSpeed());
     }
+    // 职责: 开始运动: 校验里程计与 /plan (无 plan 但有目标点时允许, 交给 A* 兜底), 置运动态
   }
 ```
 
@@ -3218,5 +3245,6 @@ cloudCallback 是全文件最强耦合点（4 把锁），建议先抽 tools/io 
         RCLCPP_INFO(get_logger(), "已停止运动");
       }
     }
+    // 职责: 停车: 清运动/等待/重规划标志, 作废前视可视化, 下发 0 速帧
   }
 ```

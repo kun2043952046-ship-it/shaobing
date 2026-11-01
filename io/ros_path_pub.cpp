@@ -1,0 +1,212 @@
+ void publishAstarPlan(const std::vector<Point> & path)
+  {
+    if (!astar_plan_publisher_) {
+      return;
+    }
+
+    nav_msgs::msg::Path msg;
+    msg.header.frame_id = "map";
+    msg.header.stamp = now();
+    msg.poses.reserve(path.size());
+
+    for (const auto & point : path) {
+      geometry_msgs::msg::PoseStamped pose;
+      pose.header = msg.header;
+      pose.pose.position.x = point.x;
+      pose.pose.position.y = point.y;
+      pose.pose.position.z = 0.0;
+      pose.pose.orientation.w = 1.0;
+      msg.poses.push_back(pose);
+    }
+
+    astar_plan_publisher_->publish(msg);
+  }// A* 路径 -> nav_msgs/Path (map 系) 供网页显示
+    void publishHoldPointViz(
+    double center_x, double center_y, double target_x, double target_y)
+  {
+    if (!hold_point_viz_publisher_ ||
+      hold_point_viz_publisher_->get_subscription_count() == 0)
+    {
+      return;
+    }
+
+    nav_msgs::msg::Path path;
+    path.header.stamp = now();
+    path.header.frame_id = "map";
+
+    geometry_msgs::msg::PoseStamped center_pose;
+    center_pose.header = path.header;
+    center_pose.pose.position.x = center_x;
+    center_pose.pose.position.y = center_y;
+    center_pose.pose.orientation.w = 1.0;
+    path.poses.push_back(center_pose);
+
+    if (std::hypot(target_x - center_x, target_y - center_y) > 1e-3) {
+      geometry_msgs::msg::PoseStamped target_pose;
+      target_pose.header = path.header;
+      target_pose.pose.position.x = target_x;
+      target_pose.pose.position.y = target_y;
+      target_pose.pose.orientation.w = 1.0;
+      path.poses.push_back(target_pose);
+    }
+
+    hold_point_viz_publisher_->publish(path);
+    // 职责: 发布"占点中心 + 本帧期望点"两点 Path
+  }
+   void publishHoldPointStatus()
+  {
+    if (!hold_point_status_publisher_ ||
+      hold_point_status_publisher_->get_subscription_count() == 0)
+    {
+      return;
+    }
+
+    bool enabled = false;
+    double cx = 0.0;
+    double cy = 0.0;
+    double radius = 0.0;
+    bool threat_valid = false;
+    double tx = 0.0;
+    double ty = 0.0;
+    double tdist = 0.0;
+
+    {
+      std::lock_guard<std::mutex> lock(hold_point_mutex_);
+      enabled = hold_point_enabled_;
+      cx = hold_point_x_;
+      cy = hold_point_y_;
+      radius = hold_point_radius_;
+      threat_valid = hold_point_threat_valid_;
+      tx = hold_point_threat_x_;
+      ty = hold_point_threat_y_;
+      tdist = hold_point_threat_dist_;
+    }
+
+    std_msgs::msg::String msg;
+    msg.data = "{";
+    msg.data += "\"enabled\":" + std::string(enabled ? "true" : "false");
+    msg.data += ",\"x\":" + std::to_string(cx);
+    msg.data += ",\"y\":" + std::to_string(cy);
+    msg.data += ",\"radius\":" + std::to_string(radius);
+    msg.data += ",\"threat\":" + std::string(threat_valid ? "true" : "false");
+    msg.data += ",\"threat_x\":" + std::to_string(tx);
+    msg.data += ",\"threat_y\":" + std::to_string(ty);
+    msg.data += ",\"threat_dist\":" + std::to_string(tdist);
+    msg.data += "}";
+
+    hold_point_status_publisher_->publish(msg);
+    // 职责: 发布占点状态 JSON (enabled/x/y/radius/threat*)
+  }
+   void publishChaseViz(
+    bool has_target, double target_x, double target_y,
+    double goal_x, double goal_y)
+  {
+    if (!chase_viz_publisher_ ||
+      chase_viz_publisher_->get_subscription_count() == 0)
+    {
+      return;
+    }
+
+    nav_msgs::msg::Path path;
+    path.header.stamp = now();
+    path.header.frame_id = "map";
+
+    // 第 1 点 = 当前目标位置 (has_target=false 时跳过, 站点仍会发布)
+    if (has_target) {
+      geometry_msgs::msg::PoseStamped p0;
+      p0.header = path.header;
+      p0.pose.position.x = target_x;
+      p0.pose.position.y = target_y;
+      p0.pose.orientation.w = 1.0;
+      path.poses.push_back(p0);
+    }
+
+    if (path.poses.empty() ||
+      std::hypot(goal_x - target_x, goal_y - target_y) > 1e-3)
+    {
+      geometry_msgs::msg::PoseStamped p1;
+      p1.header = path.header;
+      p1.pose.position.x = goal_x;
+      p1.pose.position.y = goal_y;
+      p1.pose.orientation.w = 1.0;
+      path.poses.push_back(p1);
+    }
+
+    chase_viz_publisher_->publish(path);
+    // 职责: 发布"目标点 + 站位点"两点 Path
+  }
+  void publishChaseStatus()
+  {
+    if (!chase_status_publisher_ ||
+      chase_status_publisher_->get_subscription_count() == 0)
+    {
+      return;
+    }
+
+    bool enabled = false;
+    bool valid = false;
+    double tx = 0.0;
+    double ty = 0.0;
+    double gx = 0.0;
+    double gy = 0.0;
+    double radius = 0.0;
+    double track_radius = 0.0;
+    std::size_t track_size = 0;
+
+    {
+      std::lock_guard<std::mutex> lock(chase_mutex_);
+      enabled = chase_enabled_;
+      valid = chase_target_valid_;
+      tx = chase_target_x_;
+      ty = chase_target_y_;
+      gx = chase_goal_x_;
+      gy = chase_goal_y_;
+      radius = chase_radius_;
+      track_radius = chase_track_radius_;
+      track_size = chase_track_.size();
+    }
+
+    std_msgs::msg::String msg;
+    msg.data = "{";
+    msg.data += "\"enabled\":" + std::string(enabled ? "true" : "false");
+    msg.data += ",\"valid\":" + std::string(valid ? "true" : "false");
+    msg.data += ",\"target_x\":" + std::to_string(tx);
+    msg.data += ",\"target_y\":" + std::to_string(ty);
+    msg.data += ",\"goal_x\":" + std::to_string(gx);
+    msg.data += ",\"goal_y\":" + std::to_string(gy);
+    msg.data += ",\"radius\":" + std::to_string(radius);
+    msg.data += ",\"track_radius\":" + std::to_string(track_radius);
+    msg.data += ",\"track\":" + std::to_string(track_size);
+    msg.data += "}";
+
+    chase_status_publisher_->publish(msg);
+    // 职责: 发布追击状态 JSON (valid/target/goal/radius/track 点数)
+  }
+  void publishChaseTrack()
+  {
+    if (!chase_track_publisher_ ||
+      chase_track_publisher_->get_subscription_count() == 0)
+    {
+      return;
+    }
+
+    nav_msgs::msg::Path path;
+    path.header.stamp = now();
+    path.header.frame_id = "map";
+
+    {
+      std::lock_guard<std::mutex> lock(chase_mutex_);
+
+      for (const auto & p : chase_track_) {
+        geometry_msgs::msg::PoseStamped pose;
+        pose.header = path.header;
+        pose.pose.position.x = p.x;
+        pose.pose.position.y = p.y;
+        pose.pose.orientation.w = 1.0;
+        path.poses.push_back(pose);
+      }
+    }
+
+    chase_track_publisher_->publish(path);
+    // 职责: 发布目标历史轨迹 Path (网页画轨迹线)
+  }
