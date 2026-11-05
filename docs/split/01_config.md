@@ -9,7 +9,7 @@
 
 Nav2 行为树 XML 不是 yaml：`launch/behavior_trees/navigate_to_pose_w_replanning_5hz.xml`，launch 用 `RewrittenYaml` 注入绝对路径。
 
-**数据类型与常量不在 config**：`Point` / `Config` / `LookaheadView` / `PoseCorrection` / `HoldObstacleCluster` / `FootprintBounds` / `ChaseTrackPoint` → `tools/types.hpp`；运动帧协议常量 → `tools/constants.hpp`；带 `rclcpp::Time` 的 `TimedCloud` → `io/timed_cloud.hpp`。源码见 `02_tools.md` 第 1 节、`03_io.md` 第 7 节。
+**数据类型与常量不在 config**：`Point` / `Config` / `LookaheadView` / `PoseCorrection` / `HoldObstacleCluster` / `FootprintBounds` → `tools/types.hpp`；运动帧协议常量 → `tools/constants.hpp`；带 `rclcpp::Time` 的 `TimedCloud` / `ChaseTrackPoint` → `io/timed_cloud.hpp`、`io/track_types.hpp`。源码见 `02_tools.md` 第 1 节、`03_io.md` 第 7 节。
 
 ## 参数清单（自动扫描 118-604 行的 declare_parameter）
 

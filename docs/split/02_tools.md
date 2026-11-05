@@ -150,23 +150,6 @@
   };
 ```
 
-### `ChaseTrackPoint`
-
-- **源码行**: `7848-7854` (7 行)
-- **目标位置**: `tools/types.hpp`
-- **职责**: 追击目标轨迹条目: stamp / x / y / 该时刻簇点云
-- **依赖 / 备注**: type; 嵌在成员区声明
-
-```cpp
-  struct ChaseTrackPoint
-  {
-    rclcpp::Time stamp;
-    double x{0.0};
-    double y{0.0};
-    std::vector<Point> cloud;   // 记录该时刻目标簇的 3D 点云 (map 系)
-  };
-```
-
 ## 2. 几何 / 坐标变换
 
 全部只依赖入参；建议 `namespace nav::tools`。
@@ -335,7 +318,7 @@
 - **源码行**: `1469-1505` (37 行)
 - **目标位置**: `tools/registration.hpp`
 - **职责**: 位姿命中率评分 (estimatePoseCorrection 内部的 lambda): 采样点变换后查栅格, 出界计入分母
-- **依赖 / 备注**: block(1469-1505); 捕获 samples/config/mask/width/height
+- **依赖 / 备注**: block(1469-1505); 已落地为自由函数 scorePose(samples, mask, config, w, h, x, y, yaw, out_score)
 
 ```cpp
     auto score_at = [&](double x, double y, double yaw, double & out_score) {

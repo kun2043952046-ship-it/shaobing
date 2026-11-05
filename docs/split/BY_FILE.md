@@ -14,7 +14,7 @@
 |---|---|---|---|
 | `config/params.yaml` | 参数默认值（由 declare_parameter 提炼） | 1 | 487 |
 | `config/nav2_params.yaml` | Nav2 参数（人工维护，无源码条目） | 0 | 0 |
-| `tools/types.hpp` | namespace nav::tools | 7 | 68 |
+| `tools/types.hpp` | namespace nav::tools（不含带 rclcpp::Time 的 ChaseTrackPoint） | 6 | 61 |
 | `tools/constants.hpp` | namespace nav::tools | 1 | 10 |
 | `tools/tf_math.hpp` | namespace nav::tools (inline) | 6 | 99 |
 | `tools/tf_math.cpp` | namespace nav::tools | 1 | 41 |
@@ -25,6 +25,7 @@
 | `tools/grid_cluster.cpp` | namespace nav::tools | 2 | 123 |
 | `tools/grid_clearance.cpp` | namespace nav::tools | 3 | 161 |
 | `io/timed_cloud.hpp` | namespace nav::io（带 rclcpp::Time，故不放 tools） | 1 | 5 |
+| `io/track_types.hpp` | namespace nav::io（ChaseTrackPoint 含 rclcpp::Time） | 1 | 7 |
 | `io/ros_pc_utils.hpp` | namespace nav::io（依赖 sensor_msgs，故不放 tools） | 1 | 11 |
 | `io/can_bus.cpp` | class CanBus | 3 | 104 |
 | `io/ros_cloud_pub.cpp` | class RosCloudPublisher | 5 | 261 |
@@ -560,7 +561,7 @@
 
 ## `tools/types.hpp`
 
-建议落点：namespace nav::tools
+建议落点：namespace nav::tools（不含带 rclcpp::Time 的 ChaseTrackPoint）
 
 | 符号 | 源码行 | 类型 | 职责 |
 |---|---|---|---|
@@ -570,7 +571,6 @@
 | `PoseCorrection` | 1233-1238 | struct | map->odom 刚体变换: double r[9] 行主序 + double t[3] + bool valid |
 | `HoldObstacleCluster` | 4717-4721 | struct | 障碍簇世界系质心 x/y (占点与追击共用) |
 | `FootprintBounds` | 6196-6203 | struct | 车体自过滤 AABB: valid / xmin / xmax / ymin / ymax |
-| `ChaseTrackPoint` | 7848-7854 | struct | 追击目标轨迹条目: stamp / x / y / 该时刻簇点云 |
 
 ```cpp
 // ===================== 源码行 57-62 · Point =====================
@@ -644,15 +644,6 @@
     double xmax{0.0};
     double ymin{0.0};
     double ymax{0.0};
-  };
-
-// ===================== 源码行 7848-7854 · ChaseTrackPoint =====================
-  struct ChaseTrackPoint
-  {
-    rclcpp::Time stamp;
-    double x{0.0};
-    double y{0.0};
-    std::vector<Point> cloud;   // 记录该时刻目标簇的 3D 点云 (map 系)
   };
 
 ```
@@ -1732,6 +1723,26 @@
   {
     rclcpp::Time stamp;
     std::shared_ptr<const std::vector<Point>> points;
+  };
+
+```
+
+## `io/track_types.hpp`
+
+建议落点：namespace nav::io（ChaseTrackPoint 含 rclcpp::Time）
+
+| 符号 | 源码行 | 类型 | 职责 |
+|---|---|---|---|
+| `ChaseTrackPoint` | 7848-7854 | struct | 追击目标轨迹条目: stamp / x / y / 该时刻簇点云 |
+
+```cpp
+// ===================== 源码行 7848-7854 · ChaseTrackPoint =====================
+  struct ChaseTrackPoint
+  {
+    rclcpp::Time stamp;
+    double x{0.0};
+    double y{0.0};
+    std::vector<Point> cloud;   // 记录该时刻目标簇的 3D 点云 (map 系)
   };
 
 ```

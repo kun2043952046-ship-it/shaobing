@@ -119,7 +119,7 @@
 | 111 | `成员变量: 占点` | 7790-7816 | `config/params.yaml（hold_point_*）+ tasks/hold_point.cpp（状态）` | 05_node.md |
 | 112 | `成员变量: 追击` | 7818-7846 | `config/params.yaml（chase_*）+ tasks/chase.cpp（状态与轨迹）` | 05_node.md |
 | 113 | `成员变量: 轨迹 + A* 缓存 + 目标点缓存` | 7847-7867 | `tasks/chase.cpp（chase_track_）+ tasks/astar_planner.cpp（astar_cache_*）` | 05_node.md |
-| 114 | `ChaseTrackPoint` | 7848-7854 | `tools/types.hpp` | 02_tools.md |
+| 114 | `ChaseTrackPoint` | 7848-7854 | `io/track_types.hpp` | 03_io.md |
 | 115 | `成员变量: 运动状态 / 里程计 / 路径缓冲` | 7869-7903 | `tasks/motion_control.cpp（状态）+ src/callbacks.cpp（写入）` | 05_node.md |
 | 116 | `成员变量: 运动请求 + 可视化快照` | 7905-7911 | `tasks/motion_control.cpp（lookahead_view_ 的写入上移到此）` | 05_node.md |
 | 117 | `成员变量: SocketCAN 直发` | 7913-7921 | `io/can_bus.cpp → CanBus；`can_*` 键进 params.yaml` | 05_node.md |

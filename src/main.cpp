@@ -1,12 +1,24 @@
+#include <exception>
+#include <memory>
+
+#include "rclcpp/rclcpp.hpp"
+
+#include "realtime_pgm_node.hpp"
+
 int main(int argc, char ** argv)
 {
   rclcpp::init(argc, argv);
 
-  auto node = std::make_shared<RealtimePgmNode>();
+  int code = 0;
 
-  rclcpp::spin(node);
+  try {
+    auto node = std::make_shared<nav::RealtimePgmNode>(rclcpp::NodeOptions{});
+    rclcpp::spin(node);
+  } catch (const std::exception & e) {
+    RCLCPP_FATAL(rclcpp::get_logger("main"), "节点异常退出: %s", e.what());
+    code = 1;
+  }
 
   rclcpp::shutdown();
-  return 0;
-  // 职责: rclcpp::init -> 构造 RealtimePgmNode -> spin -> shutdown
+  return code;
 }

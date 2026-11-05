@@ -122,7 +122,7 @@ TOOLS = [
      'const; 入参 Point + PoseCorrection'),
     ('score_at', 1469, 'tools/registration.hpp',
      '位姿命中率评分 (estimatePoseCorrection 内部的 lambda): 采样点变换后查栅格, 出界计入分母',
-     'block(1469-1505); 捕获 samples/config/mask/width/height'),
+     'block(1469-1505); 已落地为自由函数 scorePose(samples, mask, config, w, h, x, y, yaw, out_score)'),
     ('transformToBaseLink', 2454, 'tools/tf_math.cpp',
      'map -> base_link: 先用 odom + 雷达外参反推车体中心, 再 R(-yaw)*(p-base)',
      '读 odom_x_/odom_y_/odom_yaw_/odom_received_/motion_base_to_lidar_x,y_; 改造成入参即纯函数'),
@@ -544,7 +544,7 @@ OVERRIDE = {
     'PoseCorrection': 'tools/types.hpp',
     'HoldObstacleCluster': 'tools/types.hpp',
     'FootprintBounds': 'tools/types.hpp',
-    'ChaseTrackPoint': 'tools/types.hpp',
+    'ChaseTrackPoint': 'io/track_types.hpp',
     'TimedCloud': 'io/timed_cloud.hpp',
     # --- ROS 消息工具: hasField 依赖 sensor_msgs, 不能留 tools ---
     'hasField': 'io/ros_pc_utils.hpp',
@@ -628,9 +628,9 @@ FILE_GROUPS = [
     ('config/nav2_params.yaml', 'Nav2 参数（人工维护，无源码条目）', []),
 
     # ---------------- tools/: 纯计算 ----------------
-    ('tools/types.hpp', 'namespace nav::tools', [
+    ('tools/types.hpp', 'namespace nav::tools（不含带 rclcpp::Time 的 ChaseTrackPoint）', [
         'Point', 'LookaheadView', 'Config', 'PoseCorrection',
-        'HoldObstacleCluster', 'FootprintBounds', 'ChaseTrackPoint']),
+        'HoldObstacleCluster', 'FootprintBounds']),
     ('tools/constants.hpp', 'namespace nav::tools', ['consts']),
     ('tools/tf_math.hpp', 'namespace nav::tools (inline)', [
         'quaternionToMatrix', 'matrixToQuaternion', 'yawFromMatrix', 'wrapAngle',
@@ -651,6 +651,7 @@ FILE_GROUPS = [
 
     # ---------------- io/: 硬件与外部交互 ----------------
     ('io/timed_cloud.hpp', 'namespace nav::io（带 rclcpp::Time，故不放 tools）', ['TimedCloud']),
+    ('io/track_types.hpp', 'namespace nav::io（ChaseTrackPoint 含 rclcpp::Time）', ['ChaseTrackPoint']),
     ('io/ros_pc_utils.hpp', 'namespace nav::io（依赖 sensor_msgs，故不放 tools）', ['hasField']),
     ('io/can_bus.cpp', 'class CanBus', [
         'openCanSocket', 'closeCanSocket', 'canFrameFromMotion']),
@@ -1059,8 +1060,9 @@ def main():
         'Nav2 行为树 XML 不是 yaml：`launch/behavior_trees/navigate_to_pose_w_replanning_5hz.xml`，'
         'launch 用 `RewrittenYaml` 注入绝对路径。', '',
         '**数据类型与常量不在 config**：`Point` / `Config` / `LookaheadView` / `PoseCorrection` / '
-        '`HoldObstacleCluster` / `FootprintBounds` / `ChaseTrackPoint` → `tools/types.hpp`；'
-        '运动帧协议常量 → `tools/constants.hpp`；带 `rclcpp::Time` 的 `TimedCloud` → `io/timed_cloud.hpp`。'
+        '`HoldObstacleCluster` / `FootprintBounds` → `tools/types.hpp`；'
+        '运动帧协议常量 → `tools/constants.hpp`；带 `rclcpp::Time` 的 `TimedCloud` / `ChaseTrackPoint` → '
+        '`io/timed_cloud.hpp`、`io/track_types.hpp`。'
         '源码见 `02_tools.md` 第 1 节、`03_io.md` 第 7 节。', '']
     cfg.extend(build_param_table(lines))
     cfg.append('## params.yaml 骨架')

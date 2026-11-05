@@ -1,60 +1,72 @@
-rcl_interfaces::msg::SetParametersResult parameterCallback(
+#include "realtime_pgm_node.hpp"
+
+#include <algorithm>
+#include <climits>
+#include <cmath>
+#include <mutex>
+#include <string>
+#include <vector>
+
+namespace nav
+{
+
+rcl_interfaces::msg::SetParametersResult RealtimePgmNode::parameterCallback(
     const std::vector<rclcpp::Parameter> & parameters)
   {
     Config new_config;
-    int preview_max_points = cloud_preview_max_points_;
-    int new_motion_control = motion_control_;
-    double new_motion_vx_scale = motion_vx_scale_;
-    double new_motion_vy_scale = motion_vy_scale_;
-    double new_motion_rate_hz = motion_rate_hz_;
-    double new_motion_target_speed = motion_target_speed_;
-    double new_motion_lookahead = motion_lookahead_;
-    double new_motion_lookahead_speed_gain = motion_lookahead_speed_gain_;
-    double new_motion_lookahead_max = motion_lookahead_max_;
-    double new_motion_yaw_kp = motion_yaw_kp_;
-    double new_motion_goal_tolerance = motion_goal_tolerance_;
-    double new_motion_goal_check_tolerance = motion_goal_check_tolerance_;
-    int new_motion_goal_check_max_retry = motion_goal_check_max_retry_;
-    double new_motion_max_lateral = motion_max_lateral_;
-    double new_motion_plan_timeout = motion_plan_timeout_;
-    double new_motion_slow_radius = motion_slow_radius_;
-    double new_motion_min_speed = motion_min_speed_;
-    double new_motion_base_to_lidar_x = motion_base_to_lidar_x_;
-    double new_motion_base_to_lidar_y = motion_base_to_lidar_y_;
-    bool new_astar_enabled = astar_enabled_;
-    double new_astar_speed = astar_speed_;
-    double new_astar_inflate_radius = astar_inflate_radius_;
-    double new_astar_obstacle_penalty = astar_obstacle_penalty_;
-    double new_astar_cost_reach = astar_cost_reach_;
-    double new_astar_path_spacing = astar_path_spacing_;
-    double new_astar_replan_interval = astar_replan_interval_;
-    double new_astar_replan_move_dist = astar_replan_move_dist_;
-    bool new_can_enabled = can_enabled_;
-    double new_self_filtered_publish_rate = self_filtered_publish_rate_;
-    int new_self_filtered_max_points = self_filtered_max_points_;
-    int new_clear_ring_points = clear_ring_points_;
-    double new_clear_ring_radius = clear_ring_radius_;
-    bool new_hold_point_enabled = hold_point_enabled_;
-    double new_hold_point_x = hold_point_x_;
-    double new_hold_point_y = hold_point_y_;
-    double new_hold_point_radius = hold_point_radius_;
-    double new_hold_point_speed = hold_point_speed_;
-    double new_hold_point_slow_radius = hold_point_slow_radius_;
-    double new_hold_point_standoff_scale = hold_point_standoff_scale_;
-    double new_hold_point_recenter_deadband = hold_point_recenter_deadband_;
-    bool new_chase_enabled = chase_enabled_;
-    double new_chase_pick_x = chase_pick_x_;
-    double new_chase_pick_y = chase_pick_y_;
-    double new_chase_radius = chase_radius_;
-    double new_chase_deadband = chase_deadband_;
-    double new_chase_speed = chase_speed_;
-    double new_chase_lock_radius = chase_lock_radius_;
-    double new_chase_track_radius = chase_track_radius_;
+    int preview_max_points = state_.cloud_preview_max_points_;
+    int new_motion_control = state_.motion_control_;
+    double new_motion_vx_scale = state_.motion_vx_scale_;
+    double new_motion_vy_scale = state_.motion_vy_scale_;
+    double new_motion_rate_hz = state_.motion_rate_hz_;
+    double new_motion_target_speed = state_.motion_target_speed_;
+    double new_motion_lookahead = state_.motion_lookahead_;
+    double new_motion_lookahead_speed_gain = state_.motion_lookahead_speed_gain_;
+    double new_motion_lookahead_max = state_.motion_lookahead_max_;
+    double new_motion_yaw_kp = state_.motion_yaw_kp_;
+    double new_motion_goal_tolerance = state_.motion_goal_tolerance_;
+    double new_motion_goal_check_tolerance = state_.motion_goal_check_tolerance_;
+    int new_motion_goal_check_max_retry = state_.motion_goal_check_max_retry_;
+    double new_motion_max_lateral = state_.motion_max_lateral_;
+    double new_motion_plan_timeout = state_.motion_plan_timeout_;
+    double new_motion_slow_radius = state_.motion_slow_radius_;
+    double new_motion_min_speed = state_.motion_min_speed_;
+    double new_motion_base_to_lidar_x = state_.motion_base_to_lidar_x_;
+    double new_motion_base_to_lidar_y = state_.motion_base_to_lidar_y_;
+    bool new_astar_enabled = state_.astar_enabled_;
+    double new_astar_speed = state_.astar_speed_;
+    double new_astar_inflate_radius = state_.astar_inflate_radius_;
+    double new_astar_obstacle_penalty = state_.astar_obstacle_penalty_;
+    double new_astar_cost_reach = state_.astar_cost_reach_;
+    double new_astar_path_spacing = state_.astar_path_spacing_;
+    double new_astar_replan_interval = state_.astar_replan_interval_;
+    double new_astar_replan_move_dist = state_.astar_replan_move_dist_;
+    bool new_can_enabled = state_.can_enabled_;
+    double new_self_filtered_publish_rate = state_.self_filtered_publish_rate_;
+    int new_self_filtered_max_points = state_.self_filtered_max_points_;
+    int new_clear_ring_points = state_.clear_ring_points_;
+    double new_clear_ring_radius = state_.clear_ring_radius_;
+    bool new_hold_point_enabled = state_.hold_point_enabled_;
+    double new_hold_point_x = state_.hold_point_x_;
+    double new_hold_point_y = state_.hold_point_y_;
+    double new_hold_point_radius = state_.hold_point_radius_;
+    double new_hold_point_speed = state_.hold_point_speed_;
+    double new_hold_point_slow_radius = state_.hold_point_slow_radius_;
+    double new_hold_point_standoff_scale = state_.hold_point_standoff_scale_;
+    double new_hold_point_recenter_deadband = state_.hold_point_recenter_deadband_;
+    bool new_chase_enabled = state_.chase_enabled_;
+    double new_chase_pick_x = state_.chase_pick_x_;
+    double new_chase_pick_y = state_.chase_pick_y_;
+    double new_chase_radius = state_.chase_radius_;
+    double new_chase_deadband = state_.chase_deadband_;
+    double new_chase_speed = state_.chase_speed_;
+    double new_chase_lock_radius = state_.chase_lock_radius_;
+    double new_chase_track_radius = state_.chase_track_radius_;
 
     {
-      std::lock_guard<std::mutex> lock(config_mutex_);
-      new_config = config_;
-      preview_max_points = cloud_preview_max_points_;
+      std::lock_guard<std::mutex> lock(state_.config_mutex_);
+      new_config = state_.config_;
+      preview_max_points = state_.cloud_preview_max_points_;
     }
 
     for (const auto & parameter : parameters) {
@@ -96,23 +108,23 @@ rcl_interfaces::msg::SetParametersResult parameterCallback(
         } else if (name == "clear_history") {
           // 网页"刷新累计图": 置位请求, 由渲染线程清空历史点云
           if (parameter.as_bool()) {
-            history_reset_requested_.store(true);
+            state_.history_reset_requested_.store(true);
           }
         } else if (name == "export_map_dir") {
-          export_map_dir_ = parameter.as_string();
+          state_.export_map_dir_ = parameter.as_string();
         } else if (name == "export_map_name") {
-          export_map_name_ = parameter.as_string();
+          state_.export_map_name_ = parameter.as_string();
         } else if (name == "export_map_request") {
           // 网页"导出地图": 置位请求, 由渲染线程写出 map.pgm/yaml/bin
           if (parameter.as_bool()) {
-            export_map_requested_.store(true);
+            state_.export_map_requested_.store(true);
           }
         } else if (name == "import_map_dir") {
-          import_map_dir_ = parameter.as_string();
+          state_.import_map_dir_ = parameter.as_string();
         } else if (name == "import_map_request") {
           // 网页"导入地图": 置位请求, 由渲染线程读取导入目录恢复历史图/点云
           if (parameter.as_bool()) {
-            import_map_requested_.store(true);
+            state_.import_map_requested_.store(true);
           }
         } else if (name == "motion_control") {
           new_motion_control = parameter.as_int();
@@ -177,12 +189,12 @@ rcl_interfaces::msg::SetParametersResult parameterCallback(
         } else if (name == "start_motion") {
           // 网页"开始运动": 置位请求, 由运动线程启动路径跟随
           if (parameter.as_bool()) {
-            motion_start_requested_.store(true);
+            state_.motion_start_requested_.store(true);
           }
         } else if (name == "stop_motion") {
           // 网页"停止运动": 置位请求, 由运动线程立即急停
           if (parameter.as_bool()) {
-            motion_stop_requested_.store(true);
+            state_.motion_stop_requested_.store(true);
           }
         } else if (name == "hold_point_enabled") {
           new_hold_point_enabled = parameter.as_bool();
@@ -220,31 +232,31 @@ rcl_interfaces::msg::SetParametersResult parameterCallback(
           // 网页"锁定历史累计图": 锁定瞬间用当前历史图建立静态基准,
           // 此后新出现的点被判为动态障碍 (绿色、不入历史图)。
           const bool enabled = parameter.as_bool();
-          if (enabled != dynamic_obstacle_enabled_.load()) {
-            dynamic_obstacle_enabled_.store(enabled);
+          if (enabled != state_.dynamic_obstacle_enabled_.load()) {
+            state_.dynamic_obstacle_enabled_.store(enabled);
             if (enabled) {
-              resetPoseCorrection();
-              pose_correction_local_fail_count_.store(0);
+              pose_corrector_->resetPoseCorrection();
+              state_.pose_correction_local_fail_count_.store(0);
               {
-                std::lock_guard<std::mutex> lock(motion_mutex_);
-                baseline_pose_x_ = odom_x_;
-                baseline_pose_y_ = odom_y_;
-                baseline_pose_yaw_ = odom_yaw_;
-                baseline_pose_valid_ = odom_received_;
+                std::lock_guard<std::mutex> lock(state_.motion_mutex_);
+                state_.baseline_pose_x_ = state_.odom_x_;
+                state_.baseline_pose_y_ = state_.odom_y_;
+                state_.baseline_pose_yaw_ = state_.odom_yaw_;
+                state_.baseline_pose_valid_ = state_.odom_received_;
               }
-              pose_correction_last_global_sec_.store(
+              state_.pose_correction_last_global_sec_.store(
                 -std::numeric_limits<double>::infinity());
-              buildStaticBaseline();
+              dynamic_split_->buildStaticBaseline();
             } else {
-              resetPoseCorrection();
-              pose_correction_local_fail_count_.store(0);
+              pose_corrector_->resetPoseCorrection();
+              state_.pose_correction_local_fail_count_.store(0);
               {
-                std::lock_guard<std::mutex> lock(motion_mutex_);
-                baseline_pose_valid_ = false;
+                std::lock_guard<std::mutex> lock(state_.motion_mutex_);
+                state_.baseline_pose_valid_ = false;
               }
-              std::lock_guard<std::mutex> lock(dynamic_mutex_);
-              static_obstacle_mask_.clear();
-              static_obstacle_tolerance_.clear();
+              std::lock_guard<std::mutex> lock(state_.dynamic_mutex_);
+              state_.static_obstacle_mask_.clear();
+              state_.static_obstacle_tolerance_.clear();
               RCLCPP_INFO(
                 get_logger(),
                 "已解除历史累计图锁定: 恢复正常累积, 绿色动态障碍层将清空");
@@ -252,22 +264,22 @@ rcl_interfaces::msg::SetParametersResult parameterCallback(
           }
         } else if (name == "pose_correction_max_delta_m") {
           // 时序滤波参数: 直接更新成员 (不参与 Config 结构体)
-          pose_correction_max_delta_m_ = parameter.as_double();
+          state_.pose_correction_max_delta_m_ = parameter.as_double();
         } else if (name == "pose_correction_ema_alpha") {
-          pose_correction_ema_alpha_ = parameter.as_double();
+          state_.pose_correction_ema_alpha_ = parameter.as_double();
         } else if (name == "pose_correction_score_gain") {
-          pose_correction_score_gain_ = parameter.as_double();
+          state_.pose_correction_score_gain_ = parameter.as_double();
         } else if (name == "pose_correction_global_trigger_fails") {
-          pose_correction_global_trigger_fails_ = parameter.as_int();
+          state_.pose_correction_global_trigger_fails_ = parameter.as_int();
         } else if (name == "apply_pose_correction") {
           // 热切换: false = 修正交由外部节点 (relocalization_3d), 本节点不再
           //   估计/发布 /pose_correction, 仅订阅使用; true = 恢复内部 2D
           const bool enabled = parameter.as_bool();
-          if (enabled != apply_pose_correction_) {
-            apply_pose_correction_ = enabled;
+          if (enabled != state_.apply_pose_correction_) {
+            state_.apply_pose_correction_ = enabled;
             if (!enabled) {
               // 内部状态归零 (不发布); 下一帧外部修正量即覆盖
-              resetPoseCorrection();
+              pose_corrector_->resetPoseCorrection();
             }
             RCLCPP_INFO(
               get_logger(),
@@ -281,19 +293,22 @@ rcl_interfaces::msg::SetParametersResult parameterCallback(
           new_can_enabled = parameter.as_bool();
         } else if (name == "can_interface") {
           const std::string new_interface = parameter.as_string();
-          if (new_interface != can_interface_) {
-            can_interface_ = new_interface;
-            closeCanSocket();
+          if (new_interface != state_.can_interface_) {
+            state_.can_interface_ = new_interface;
+            if (can_bus_) {
+              can_bus_->configure(
+                state_.can_interface_, state_.can_id_, state_.can_send_period_ms_);
+            }
             RCLCPP_INFO(
               get_logger(),
               "CAN 接口已切换为 %s, socket 将在下次发送时重连",
-              can_interface_.c_str());
+              state_.can_interface_.c_str());
           }
         } else if (name == "can_id") {
           // 标准帧 11 位 ID
-          can_id_ = static_cast<canid_t>(parameter.as_int() & 0x7FF);
+          state_.can_id_ = static_cast<canid_t>(parameter.as_int() & 0x7FF);
         } else if (name == "can_send_period_ms") {
-          can_send_period_ms_ = static_cast<int>(std::clamp(parameter.as_int(), static_cast<int64_t>(1), static_cast<int64_t>(1000)));
+          state_.can_send_period_ms_ = static_cast<int>(std::clamp(parameter.as_int(), static_cast<int64_t>(1), static_cast<int64_t>(1000)));
         }
       } catch (const std::exception & e) {
         rcl_interfaces::msg::SetParametersResult result;
@@ -522,7 +537,7 @@ rcl_interfaces::msg::SetParametersResult parameterCallback(
 
     // 占点减速起始距离: <0 合法 (自动取常规的一半); =0 关闭; >0 必须 > 到点阈值
     if (new_hold_point_slow_radius > 0.0 &&
-      new_hold_point_slow_radius <= motion_goal_tolerance_)
+      new_hold_point_slow_radius <= state_.motion_goal_tolerance_)
     {
       result.successful = false;
       result.reason = "hold_point_slow_radius 需 <0 (自动) 或 > 到点阈值 "
@@ -547,127 +562,127 @@ rcl_interfaces::msg::SetParametersResult parameterCallback(
     }
 
     const bool rate_changed =
-      std::fabs(new_motion_rate_hz - motion_rate_hz_) > 1e-6;
+      std::fabs(new_motion_rate_hz - state_.motion_rate_hz_) > 1e-6;
 
     // 基准图依赖栅格几何 (resolution/范围) 与膨胀量: 这些变了就必须重建
     int prev_baseline_dilate = 0;
     bool baseline_geometry_changed = false;
     {
-      std::lock_guard<std::mutex> lock(config_mutex_);
-      prev_baseline_dilate = config_.baseline_dilate;
+      std::lock_guard<std::mutex> lock(state_.config_mutex_);
+      prev_baseline_dilate = state_.config_.baseline_dilate;
       baseline_geometry_changed =
-        std::fabs(new_config.resolution - config_.resolution) > 1e-9 ||
-        std::fabs(new_config.xmin - config_.xmin) > 1e-9 ||
-        std::fabs(new_config.ymin - config_.ymin) > 1e-9 ||
-        std::fabs(new_config.xmax - config_.xmax) > 1e-9 ||
-        std::fabs(new_config.ymax - config_.ymax) > 1e-9;
+        std::fabs(new_config.resolution - state_.config_.resolution) > 1e-9 ||
+        std::fabs(new_config.xmin - state_.config_.xmin) > 1e-9 ||
+        std::fabs(new_config.ymin - state_.config_.ymin) > 1e-9 ||
+        std::fabs(new_config.xmax - state_.config_.xmax) > 1e-9 ||
+        std::fabs(new_config.ymax - state_.config_.ymax) > 1e-9;
     }
 
     {
-      std::lock_guard<std::mutex> lock(config_mutex_);
-      config_ = new_config;
-      config_changed_ = true;
-      cloud_preview_max_points_ = preview_max_points;
-      self_filtered_publish_rate_ = new_self_filtered_publish_rate;
-      self_filtered_max_points_ = new_self_filtered_max_points;
-      clear_ring_points_ = new_clear_ring_points;
-      clear_ring_radius_ = new_clear_ring_radius;
+      std::lock_guard<std::mutex> lock(state_.config_mutex_);
+      state_.config_ = new_config;
+      state_.config_changed_ = true;
+      state_.cloud_preview_max_points_ = preview_max_points;
+      state_.self_filtered_publish_rate_ = new_self_filtered_publish_rate;
+      state_.self_filtered_max_points_ = new_self_filtered_max_points;
+      state_.clear_ring_points_ = new_clear_ring_points;
+      state_.clear_ring_radius_ = new_clear_ring_radius;
     }
 
-    can_enabled_ = new_can_enabled;
+    state_.can_enabled_ = new_can_enabled;
 
     {
-      std::lock_guard<std::mutex> lock(motion_mutex_);
-      motion_control_ = new_motion_control;
-      motion_vx_scale_ = new_motion_vx_scale;
-      motion_vy_scale_ = new_motion_vy_scale;
-      motion_rate_hz_ = new_motion_rate_hz;
-      motion_target_speed_ = new_motion_target_speed;
-      motion_lookahead_ = new_motion_lookahead;
-      motion_lookahead_speed_gain_ = new_motion_lookahead_speed_gain;
-      motion_lookahead_max_ = new_motion_lookahead_max;
-      motion_yaw_kp_ = new_motion_yaw_kp;
-      motion_goal_tolerance_ = new_motion_goal_tolerance;
-      motion_goal_check_tolerance_ = new_motion_goal_check_tolerance;
-      motion_goal_check_max_retry_ = new_motion_goal_check_max_retry;
-      motion_max_lateral_ = new_motion_max_lateral;
-      motion_plan_timeout_ = new_motion_plan_timeout;
-      motion_slow_radius_ = new_motion_slow_radius;
-      motion_min_speed_ = new_motion_min_speed;
-      motion_base_to_lidar_x_ = new_motion_base_to_lidar_x;
-      motion_base_to_lidar_y_ = new_motion_base_to_lidar_y;
-      astar_enabled_ = new_astar_enabled;
-      astar_speed_ = new_astar_speed;
-      astar_inflate_radius_ = new_astar_inflate_radius;
-      astar_obstacle_penalty_ = new_astar_obstacle_penalty;
-      astar_cost_reach_ = new_astar_cost_reach;
-      astar_path_spacing_ = new_astar_path_spacing;
-      astar_replan_interval_ = new_astar_replan_interval;
-      astar_replan_move_dist_ = new_astar_replan_move_dist;
+      std::lock_guard<std::mutex> lock(state_.motion_mutex_);
+      state_.motion_control_ = new_motion_control;
+      state_.motion_vx_scale_ = new_motion_vx_scale;
+      state_.motion_vy_scale_ = new_motion_vy_scale;
+      state_.motion_rate_hz_ = new_motion_rate_hz;
+      state_.motion_target_speed_ = new_motion_target_speed;
+      state_.motion_lookahead_ = new_motion_lookahead;
+      state_.motion_lookahead_speed_gain_ = new_motion_lookahead_speed_gain;
+      state_.motion_lookahead_max_ = new_motion_lookahead_max;
+      state_.motion_yaw_kp_ = new_motion_yaw_kp;
+      state_.motion_goal_tolerance_ = new_motion_goal_tolerance;
+      state_.motion_goal_check_tolerance_ = new_motion_goal_check_tolerance;
+      state_.motion_goal_check_max_retry_ = new_motion_goal_check_max_retry;
+      state_.motion_max_lateral_ = new_motion_max_lateral;
+      state_.motion_plan_timeout_ = new_motion_plan_timeout;
+      state_.motion_slow_radius_ = new_motion_slow_radius;
+      state_.motion_min_speed_ = new_motion_min_speed;
+      state_.motion_base_to_lidar_x_ = new_motion_base_to_lidar_x;
+      state_.motion_base_to_lidar_y_ = new_motion_base_to_lidar_y;
+      state_.astar_enabled_ = new_astar_enabled;
+      state_.astar_speed_ = new_astar_speed;
+      state_.astar_inflate_radius_ = new_astar_inflate_radius;
+      state_.astar_obstacle_penalty_ = new_astar_obstacle_penalty;
+      state_.astar_cost_reach_ = new_astar_cost_reach;
+      state_.astar_path_spacing_ = new_astar_path_spacing;
+      state_.astar_replan_interval_ = new_astar_replan_interval;
+      state_.astar_replan_move_dist_ = new_astar_replan_move_dist;
       // 规划相关参数变化 -> 失效缓存, 下一帧按新参数重算
-      astar_cache_valid_ = false;
+      state_.astar_cache_valid_ = false;
     }
 
     // 占点参数提交: 关闭占点时立即回到普通导航逻辑 (运动线程每帧读取该标志)
-    if (new_hold_point_enabled != hold_point_enabled_ ||
-      std::fabs(new_hold_point_radius - hold_point_radius_) > 1e-9 ||
-      std::fabs(new_hold_point_speed - hold_point_speed_) > 1e-9 ||
-      std::fabs(new_hold_point_slow_radius - hold_point_slow_radius_) > 1e-9 ||
-      std::fabs(new_hold_point_standoff_scale - hold_point_standoff_scale_) >
+    if (new_hold_point_enabled != state_.hold_point_enabled_ ||
+      std::fabs(new_hold_point_radius - state_.hold_point_radius_) > 1e-9 ||
+      std::fabs(new_hold_point_speed - state_.hold_point_speed_) > 1e-9 ||
+      std::fabs(new_hold_point_slow_radius - state_.hold_point_slow_radius_) > 1e-9 ||
+      std::fabs(new_hold_point_standoff_scale - state_.hold_point_standoff_scale_) >
       1e-9 ||
       std::fabs(new_hold_point_recenter_deadband -
-      hold_point_recenter_deadband_) > 1e-9)
+      state_.hold_point_recenter_deadband_) > 1e-9)
     {
-      std::lock_guard<std::mutex> lock(hold_point_mutex_);
-      const bool was_enabled = hold_point_enabled_;
-      hold_point_radius_ = new_hold_point_radius;
-      hold_point_speed_ = new_hold_point_speed;
-      hold_point_slow_radius_ = new_hold_point_slow_radius;
-      hold_point_standoff_scale_ = new_hold_point_standoff_scale;
-      hold_point_recenter_deadband_ = new_hold_point_recenter_deadband;
-      hold_point_enabled_ = new_hold_point_enabled;
+      std::lock_guard<std::mutex> lock(state_.hold_point_mutex_);
+      const bool was_enabled = state_.hold_point_enabled_;
+      state_.hold_point_radius_ = new_hold_point_radius;
+      state_.hold_point_speed_ = new_hold_point_speed;
+      state_.hold_point_slow_radius_ = new_hold_point_slow_radius;
+      state_.hold_point_standoff_scale_ = new_hold_point_standoff_scale;
+      state_.hold_point_recenter_deadband_ = new_hold_point_recenter_deadband;
+      state_.hold_point_enabled_ = new_hold_point_enabled;
 
       if (new_hold_point_enabled != was_enabled) {
         // 切换占点开关: 清空威胁记忆, 避免沿用上一段的过期仲裁结果
-        hold_point_threat_valid_ = false;
+        state_.hold_point_threat_valid_ = false;
         RCLCPP_INFO(
           get_logger(),
           "占点模式 %s (占点中心=(%.2f, %.2f) m, 范围=%.2f m)",
           new_hold_point_enabled ? "已启用" : "已关闭",
-          hold_point_x_, hold_point_y_, new_hold_point_radius);
+          state_.hold_point_x_, state_.hold_point_y_, new_hold_point_radius);
       }
     }
 
     // 占点中心变更 (网页点击新的占点位置): 立即生效, 清空威胁记忆重新评估
-    if (std::fabs(new_hold_point_x - hold_point_x_) > 1e-9 ||
-      std::fabs(new_hold_point_y - hold_point_y_) > 1e-9)
+    if (std::fabs(new_hold_point_x - state_.hold_point_x_) > 1e-9 ||
+      std::fabs(new_hold_point_y - state_.hold_point_y_) > 1e-9)
     {
-      std::lock_guard<std::mutex> lock(hold_point_mutex_);
-      hold_point_x_ = new_hold_point_x;
-      hold_point_y_ = new_hold_point_y;
-      hold_point_threat_valid_ = false;
+      std::lock_guard<std::mutex> lock(state_.hold_point_mutex_);
+      state_.hold_point_x_ = new_hold_point_x;
+      state_.hold_point_y_ = new_hold_point_y;
+      state_.hold_point_threat_valid_ = false;
       RCLCPP_INFO(
         get_logger(),
         "占点中心已更新: (%.2f, %.2f) m",
-        hold_point_x_, hold_point_y_);
+        state_.hold_point_x_, state_.hold_point_y_);
     }
 
     // 追击参数提交: 开关/半径/速度等热更新
-    if (new_chase_enabled != chase_enabled_ ||
-      std::fabs(new_chase_radius - chase_radius_) > 1e-9 ||
-      std::fabs(new_chase_deadband - chase_deadband_) > 1e-9 ||
-      std::fabs(new_chase_speed - chase_speed_) > 1e-9 ||
-      std::fabs(new_chase_lock_radius - chase_lock_radius_) > 1e-9 ||
-      std::fabs(new_chase_track_radius - chase_track_radius_) > 1e-9)
+    if (new_chase_enabled != state_.chase_enabled_ ||
+      std::fabs(new_chase_radius - state_.chase_radius_) > 1e-9 ||
+      std::fabs(new_chase_deadband - state_.chase_deadband_) > 1e-9 ||
+      std::fabs(new_chase_speed - state_.chase_speed_) > 1e-9 ||
+      std::fabs(new_chase_lock_radius - state_.chase_lock_radius_) > 1e-9 ||
+      std::fabs(new_chase_track_radius - state_.chase_track_radius_) > 1e-9)
     {
-      std::lock_guard<std::mutex> lock(chase_mutex_);
-      const bool was_enabled = chase_enabled_;
-      chase_radius_ = new_chase_radius;
-      chase_deadband_ = new_chase_deadband;
-      chase_speed_ = new_chase_speed;
-      chase_lock_radius_ = new_chase_lock_radius;
-      chase_track_radius_ = new_chase_track_radius;
-      chase_enabled_ = new_chase_enabled;
+      std::lock_guard<std::mutex> lock(state_.chase_mutex_);
+      const bool was_enabled = state_.chase_enabled_;
+      state_.chase_radius_ = new_chase_radius;
+      state_.chase_deadband_ = new_chase_deadband;
+      state_.chase_speed_ = new_chase_speed;
+      state_.chase_lock_radius_ = new_chase_lock_radius;
+      state_.chase_track_radius_ = new_chase_track_radius;
+      state_.chase_enabled_ = new_chase_enabled;
 
       if (new_chase_enabled != was_enabled) {
         RCLCPP_INFO(
@@ -679,19 +694,19 @@ rcl_interfaces::msg::SetParametersResult parameterCallback(
     }
 
     // 追击目标点选变更 (网页点击新的目标位置): 标记需要重新锁定目标簇
-    if (std::fabs(new_chase_pick_x - chase_pick_x_) > 1e-9 ||
-      std::fabs(new_chase_pick_y - chase_pick_y_) > 1e-9)
+    if (std::fabs(new_chase_pick_x - state_.chase_pick_x_) > 1e-9 ||
+      std::fabs(new_chase_pick_y - state_.chase_pick_y_) > 1e-9)
     {
-      std::lock_guard<std::mutex> lock(chase_mutex_);
-      chase_pick_x_ = new_chase_pick_x;
-      chase_pick_y_ = new_chase_pick_y;
+      std::lock_guard<std::mutex> lock(state_.chase_mutex_);
+      state_.chase_pick_x_ = new_chase_pick_x;
+      state_.chase_pick_y_ = new_chase_pick_y;
       // 重新锁定: 清空旧目标记忆与轨迹, 由追击主逻辑按新点就近锁定目标簇
-      chase_target_valid_ = false;
-      chase_track_.clear();
+      state_.chase_target_valid_ = false;
+      state_.chase_track_.clear();
       RCLCPP_INFO(
         get_logger(),
         "追击目标点已更新: (%.2f, %.2f) m, 将按该点就近重新锁定目标",
-        chase_pick_x_, chase_pick_y_);
+        state_.chase_pick_x_, state_.chase_pick_y_);
     }
 
     if (rate_changed) {
@@ -700,10 +715,34 @@ rcl_interfaces::msg::SetParametersResult parameterCallback(
 
     // 锁定状态下改了影响基准的配置 (分辨率/范围/基准膨胀) 时必须重建基准,
     // 否则基准仍按旧几何索引, 判定会整体错位 -> 障碍识别失效
-    if (dynamic_obstacle_enabled_.load() &&
+    if (state_.dynamic_obstacle_enabled_.load() &&
       (baseline_geometry_changed || new_config.baseline_dilate != prev_baseline_dilate))
     {
-      buildStaticBaseline();
+      dynamic_split_->buildStaticBaseline();
+    }
+
+    // io 层参数下发: 发布量化/开关参数统一推给 io 对象
+    if (cloud_pub_) {
+      nav::io::CloudPubParams cloud_params;
+      cloud_params.preview_max_points = state_.cloud_preview_max_points_;
+      cloud_params.self_filtered_publish_rate = state_.self_filtered_publish_rate_;
+      cloud_params.self_filtered_max_points = state_.self_filtered_max_points_;
+      cloud_params.clear_ring_points = state_.clear_ring_points_;
+      cloud_params.clear_ring_radius = state_.clear_ring_radius_;
+      cloud_pub_->setParams(cloud_params);
+    }
+
+    if (motion_pub_) {
+      nav::io::MotionFrameParams motion_params;
+      motion_params.vx_scale = state_.motion_vx_scale_;
+      motion_params.vy_scale = state_.motion_vy_scale_;
+      motion_params.control_value = state_.motion_control_;
+      motion_params.can_enabled = state_.can_enabled_.load();
+      motion_pub_->setParams(motion_params);
+    }
+
+    if (can_bus_) {
+      can_bus_->configure(state_.can_interface_, state_.can_id_, state_.can_send_period_ms_);
     }
 
     RCLCPP_INFO(
@@ -731,3 +770,5 @@ rcl_interfaces::msg::SetParametersResult parameterCallback(
     return result;
     // 职责: 参数热更新: 拷影子变量 -> 逐参数解析 -> 集中校验 -> 分锁提交 -> 按需重建定时器/静态基准 -> 汇总日志
   }
+
+}  // namespace nav

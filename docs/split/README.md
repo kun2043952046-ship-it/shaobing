@@ -35,7 +35,9 @@ Navigation/
 │   └── nav2_params.yaml     Nav2 栈参数
 │
 ├── tools/                   # ★ 纯计算：不 include ROS、不碰 socket/文件、不加锁
-│   ├── types.hpp            Point / LookaheadView / Config / PoseCorrection / HoldObstacleCluster / FootprintBounds / ChaseTrackPoint
+│   ├── CMakeLists.txt       可独立编译: cmake -S tools -B /tmp/build_tools
+│   ├── types.hpp            Point / LookaheadView / Config / PoseCorrection / HoldObstacleCluster / FootprintBounds
+│   │                        （ChaseTrackPoint 含 rclcpp::Time → io/track_types.hpp）
 │   ├── constants.hpp        kMotionSpeedScale / kMotionMaxSpeed / kSlowRadiusTime / kMotionRawLimit
 │   ├── tf_math.*            四元数↔矩阵、yaw、wrapAngle、矩阵乘、点变换、map→base_link
 │   ├── registration.*       scorePose（配准评分内核）
@@ -49,6 +51,7 @@ Navigation/
 │
 ├── io/                      # ★ 唯一接触外部世界的地方
 │   ├── timed_cloud.hpp      TimedCloud（含 rclcpp::Time，故不放 tools）
+│   ├── track_types.hpp      ChaseTrackPoint（同理，含 rclcpp::Time）
 │   ├── can_bus.*            openCanSocket / closeCanSocket / canFrameFromMotion
 │   ├── ros_cloud_pub.*      preview / self_filtered / dynamic / clear_ring / 通用点云发布
 │   ├── ros_path_pub.*       A* 路径 / 占点 / 追击的可视化、状态、轨迹
@@ -90,6 +93,18 @@ tools  ←  io  ←  tasks  ←  src
 **已完成的搬运（2026-10-28）**：`test/test_navigation/config/nav2_params.yaml` → `Navigation/config/nav2_params.yaml`；
 `navigate_to_pose_w_replanning_5hz.xml` → `Navigation/launch/behavior_trees/`；
 `realtime_pgm.launch.py` 的 `nav2_params_file` 默认值改为绝对路径，并新增 `bt_xml_file` 参数。
+
+**已完成的搬运（2026-11-05，五层全部落地）**：
+- `tools/`：7 个头 + 6 个实现，纯计算参数化签名（`cmake -S tools` 可独立编译）。
+- `io/`：11 个头 + 11 个实现，按 `CanBus / RosCloudPublisher / RosPathPublisher / RosMotionPublisher /
+  RosPosePublisher / Nav2ServiceClient / DebugLogFile` 归类，状态一律走值快照（`io/odom_state.hpp`）。
+- `tasks/`：10 个类（`CloudPipeline / DynamicSplitter / PoseCorrector / MapRenderer / MapIo /
+  AstarPlanner / HoldPointTask / ChaseTask / MotionController / DebugLogger`）+ `tasks/state.hpp`
+  共享状态聚合体；补齐了原先为空的 `hold_point.cpp`、缺失的 `importHistoryMap`，并把错放在
+  `map_render.cpp` 的 `exportHistoryMap` 归位到 `map_io.cpp`。
+- `src/`：`realtime_pgm_node.hpp/.cpp` 只做装配，`callbacks.cpp` / `parameter_callback.cpp` 为成员实现。
+- 构建：根 `CMakeLists.txt` 一条命令编出 `test_navigation_node`
+  （`cmake -S . -B build_nav && cmake --build build_nav -j`，已实测 0 error）。
 
 判定规则（搬代码时照着问）：
 
