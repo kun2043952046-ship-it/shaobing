@@ -14,7 +14,7 @@ namespace nav
 {
 
 RealtimePgmNode::RealtimePgmNode(const rclcpp::NodeOptions & options)
-  : Node("test_navigation", options)
+  : Node("real_navigation", options)
 {
     Config initial_config;
 
@@ -23,7 +23,7 @@ RealtimePgmNode::RealtimePgmNode(const rclcpp::NodeOptions & options)
     initial_config.zmin =
       declare_parameter<double>("zmin", -2.25);
     initial_config.zmax =
-      declare_parameter<double>("zmax", 0.22);
+      declare_parameter<double>("zmax", 0.30);
     initial_config.dilate =
       declare_parameter<int>("dilate", 1);
     initial_config.baseline_dilate =
@@ -102,6 +102,11 @@ RealtimePgmNode::RealtimePgmNode(const rclcpp::NodeOptions & options)
 
     // 一次性触发参数: 网页"刷新累计图"按钮写入 true 时清空历史缓冲并重建
     declare_parameter<bool>("clear_history", false);
+
+    // 一次性触发参数: 网页"取消导航选点"/"取消导航"按钮写入 true 时,
+    //   清掉本节点记住的目标点与全局/局部路径并请求停车
+    //   (只取消 Nav2 目标不够, A* 兜底会继续朝旧目标行驶)
+    declare_parameter<bool>("cancel_web_goal", false);
 
     // ---- 历史累计图导出 / 导入 ----
     // 导出: 网页"导出地图"按钮写入 export_map_dir (服务器生成的临时目录) 并置位
@@ -236,6 +241,17 @@ RealtimePgmNode::RealtimePgmNode(const rclcpp::NodeOptions & options)
         "clear_global_costmap_service",
         "/global_costmap/clear_entirely_global_costmap");
 
+    // ---- 代价图周期性自动清理 (obstacle_layer 阴影残留的兜底) ----
+    //   obstacle_layer 是累积栅格, 只有"清除射线"能擦格子; 射线打到障碍就停,
+    //   所以障碍背后的径向阴影会永久残留成长条红区。这里在"车静止且未导航"时
+    //   定期整体清一次 (行驶中不触发, 避免打断 local costmap 的避障连续性)。
+    state_.costmap_auto_clear_enabled_ =
+      declare_parameter<bool>("costmap_auto_clear_enabled", true);
+    state_.costmap_auto_clear_period_ =
+      declare_parameter<double>("costmap_auto_clear_period", 3.0);
+    state_.costmap_auto_clear_move_eps_ =
+      declare_parameter<double>("costmap_auto_clear_move_eps", 0.03);
+
     parameter_callback_handle_ =
       add_on_set_parameters_callback(
       std::bind(
@@ -269,6 +285,12 @@ RealtimePgmNode::RealtimePgmNode(const rclcpp::NodeOptions & options)
     state_.motion_topic_ =
       declare_parameter<std::string>(
         "motion_topic", "/nav_motion_cmd");
+
+    // 运动状态回显话题 (std_msgs/String JSON): 网页据此显示"运动: 未开始/进行中 +
+    //   原因", 不再只能靠终端 WARN 判断为什么点了"开始运动"却不动。
+    state_.motion_status_topic_ =
+      declare_parameter<std::string>(
+        "motion_status_topic", "/nav_motion_status");
 
     // 运动控制输入源: 雷达位姿里程计 + Nav2 路径
     state_.odom_topic_ =
@@ -494,8 +516,9 @@ RealtimePgmNode::RealtimePgmNode(const rclcpp::NodeOptions & options)
     //   sudo ip link set can0 type can bitrate 1000000
     //   sudo ip link set can0 up
     // 用 candump -t d can0,0FF:7FF 可看到本节点发出的报文。
+    // 默认开启: 车体只吃 CAN 报文, 关掉就只剩 ROS 话题(车不会动)
     state_.can_enabled_ =
-      declare_parameter<bool>("can_enabled", false);
+      declare_parameter<bool>("can_enabled", true);
     state_.can_interface_ =
       declare_parameter<std::string>("can_interface", "can0");
     state_.can_id_ = static_cast<canid_t>(
@@ -503,6 +526,14 @@ RealtimePgmNode::RealtimePgmNode(const rclcpp::NodeOptions & options)
     state_.can_send_period_ms_ =
       declare_parameter<int>("can_send_period_ms", 10);
 
+    // !!! 必须赋给成员 odom_subscription_: create_subscription 返回 shared_ptr,
+    //   若只写 "create_subscription<>(...);" 而不赋值,返回的临时对象在该语句结束
+    //   时即被析构 -> 订阅随即销毁 -> odomCallback 永远不触发 ->
+    //   state_.odom_received_ 恒为 false -> s_.footprint() 恒为 valid=false ->
+    //   车体点级过滤(filterVehicleFootprintPoints)与栅格扣框(clearVehicleFootprint)
+    //   全部直接 return 0: 表现为"自过滤完全没生效、绿框内全是黑点、调
+    //   self_filter_size 也没反应", 同时运动控制/占点/追击/A* 也会拿到 0 位姿。
+    odom_subscription_ =
       create_subscription<nav_msgs::msg::Odometry>(
       state_.odom_topic_,
       rclcpp::SensorDataQoS(),
@@ -579,7 +610,19 @@ RealtimePgmNode::RealtimePgmNode(const rclcpp::NodeOptions & options)
         create_publisher<nav_msgs::msg::Path>(state_.chase_track_topic_, 1);
     }
 
+    // 运动状态回显 (JSON, std_msgs/String): 网页显示"为什么没动/正在跟随什么"
+    if (!state_.motion_status_topic_.empty()) {
+      motion_status_publisher_ =
+        create_publisher<std_msgs::msg::String>(state_.motion_status_topic_, 1);
+    }
+
     createMotionTimer();
+
+    // 代价图周期性自动清理: 1 Hz 巡检, 内部按"静止时长 ≥ 周期"决定是否真正清图。
+    //   只读 odom/运动状态, 开销可忽略; 真正清图仅在车静止且未导航时发生。
+    costmap_auto_clear_timer_ = create_wall_timer(
+      std::chrono::milliseconds(1000),
+      std::bind(&RealtimePgmNode::costmapAutoClearTick, this));
 
     // 降采样点云预览, 供网页查看器绘制可交互点云侧视图
     cloud_preview_publisher_ =
@@ -742,7 +785,6 @@ RealtimePgmNode::RealtimePgmNode(const rclcpp::NodeOptions & options)
     motion_pub_ = std::make_unique<nav::io::RosMotionPublisher>(
       motion_publisher_, can_bus_.get());
     motion_pub_->setParams(motion_params);
-
     pose_pub_ = std::make_unique<nav::io::RosPosePublisher>(
       get_clock(), pose_correction_publisher_);
 
@@ -906,5 +948,31 @@ void RealtimePgmNode::createMotionTimer()
       std::bind(&RealtimePgmNode::motionTimerCallback, this));
     // 职责: 按 state_.motion_rate_hz_ 取消并重建 wall timer (频率热改)
   }
+
+// 参数热更新后把最新参数推给 io 发布器。
+//   修复"参数显示更新成功但实际不生效": cloud_pub_/motion_pub_ 的 params 只在
+//   构造时 setParams 注入过一次, 之后 ros2 param set 只改了 state_, 发布器仍用
+//   旧值 —— 尤其 can_enabled: 热打开后依然不写 CAN, 让人误判"数据没下发"。
+void RealtimePgmNode::refreshPublisherParams()
+{
+  if (cloud_pub_) {
+    nav::io::CloudPubParams cloud_params;
+    cloud_params.preview_max_points = state_.cloud_preview_max_points_;
+    cloud_params.self_filtered_publish_rate = state_.self_filtered_publish_rate_;
+    cloud_params.self_filtered_max_points = state_.self_filtered_max_points_;
+    cloud_params.clear_ring_points = state_.clear_ring_points_;
+    cloud_params.clear_ring_radius = state_.clear_ring_radius_;
+    cloud_pub_->setParams(cloud_params);
+  }
+
+  if (motion_pub_) {
+    nav::io::MotionFrameParams motion_params;
+    motion_params.vx_scale = state_.motion_vx_scale_;
+    motion_params.vy_scale = state_.motion_vy_scale_;
+    motion_params.control_value = state_.motion_control_;
+    motion_params.can_enabled = state_.can_enabled_.load();
+    motion_pub_->setParams(motion_params);
+  }
+}
 
 }  // namespace nav

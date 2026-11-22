@@ -170,12 +170,25 @@ struct State
   bool clear_costmap_on_history_reset_{true};
   std::string clear_local_costmap_service_;
   std::string clear_global_costmap_service_;
+
+  // ---- 代价图周期性自动清理 (obstacle_layer 阴影残留的兜底) ----
+  //   obstacle_layer 是累积栅格, 格子只能被"清除射线"擦掉; 而 Nav2 的 raytrace
+  //   是"原点 -> 每个点"的直线, 射线打到障碍就停, 障碍背后的径向阴影里没有
+  //   任何射线经过 -> 曾经标记过的格子永久残留 (网页上的长条红区), 且刷新时
+  //   clear_entirely 清完会被层内标记/当前观测重新贴回来。
+  //   兜底策略: 车静止且未导航时, 每 costmap_auto_clear_period_ 秒整体清一次,
+  //   让残留最多存活一个周期; 行驶中不触发, 避免打断 local costmap 避障连续性。
+  bool costmap_auto_clear_enabled_{true};
+  double costmap_auto_clear_period_{3.0};   // 静止持续多久后清一次 (s)
+  double costmap_auto_clear_move_eps_{0.03};  // 判定"静止"的位移阈值 (m)
   // 服务客户端由 io/Nav2ServiceClient 持有 (见 nav2_client_)
   // ---------- 导航运动控制 (Nav2 全局路径 -> 8 字节运动帧) ----------
   // 运动帧话题: uint8[8], 对应接收方 0xFF 报文 Data[0..7]:
   //   [0] bit0=control bit1=shoot, [1-2] tar_yaw(H/L), [3-4] tar_pitch(H/L),
   //   [5-7] vx/vy 各 12 位有符号量 (单位 1/scale m/s)
   std::string motion_topic_;
+  // 运动状态回显话题 (std_msgs/String JSON): 网页显示"为什么没动/正在跟什么"
+  std::string motion_status_topic_{"/nav_motion_status"};
   int motion_control_{1};          // control 位取值 (0=停止 / 1=运动)
   double motion_vx_scale_{kMotionSpeedScale};  // vx 量化系数: raw = vx(m/s) * scale
   double motion_vy_scale_{kMotionSpeedScale};  // vy 量化系数: raw = vy(m/s) * scale
@@ -308,6 +321,25 @@ struct State
   // 网页"开始运动"/"停止运动"请求标志, 由参数回调置位, 运动线程消费
   std::atomic<bool> motion_start_requested_{false};
   std::atomic<bool> motion_stop_requested_{false};
+  // 运动状态回显: "为什么没动" (未收到里程计 / 无 /plan 也无目标点 / 已在阈值内 /
+  //   A* 兜底失败 / 正常跟随中 ...)。由 MotionController 与运动线程写入,
+  //   运动线程按 5 Hz 节流发到 motion_status_topic 供网页显示 —— 避免只有终端
+  //   WARN 里才看得到拒绝原因。
+  std::mutex motion_status_mutex_;
+  std::string motion_status_{"未开始: 等待网页点“开始运动”"};
+
+  void setMotionStatus(const std::string & text)
+  {
+    std::lock_guard<std::mutex> lock(motion_status_mutex_);
+    motion_status_ = text;
+  }
+
+  std::string motionStatusSnapshot()
+  {
+    std::lock_guard<std::mutex> lock(motion_status_mutex_);
+    return motion_status_;
+  }
+
   // 路径跟随可视化快照 (前视点/车体中心/速度矢量/车头航向), 供网页读取
   std::mutex lookahead_mutex_;
   LookaheadView lookahead_view_{};

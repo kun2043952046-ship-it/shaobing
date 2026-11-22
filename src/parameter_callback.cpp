@@ -110,6 +110,49 @@ rcl_interfaces::msg::SetParametersResult RealtimePgmNode::parameterCallback(
           if (parameter.as_bool()) {
             state_.history_reset_requested_.store(true);
           }
+        } else if (name == "costmap_auto_clear_enabled") {
+          state_.costmap_auto_clear_enabled_ = parameter.as_bool();
+          RCLCPP_INFO(
+            get_logger(), "代价图自动清理: %s",
+            state_.costmap_auto_clear_enabled_ ? "开" : "关");
+        } else if (name == "costmap_auto_clear_period") {
+          state_.costmap_auto_clear_period_ = parameter.as_double();
+          RCLCPP_INFO(
+            get_logger(), "代价图自动清理周期: %.2f s",
+            state_.costmap_auto_clear_period_);
+        } else if (name == "costmap_auto_clear_move_eps") {
+          state_.costmap_auto_clear_move_eps_ = parameter.as_double();
+          RCLCPP_INFO(
+            get_logger(), "代价图自动清理的静止判定阈值: %.3f m",
+            state_.costmap_auto_clear_move_eps_);
+        } else if (name == "cancel_web_goal") {
+          // 网页"取消导航选点"/"取消导航": 除取消 Nav2 目标外, 必须同时清掉本节点
+          //   记住的目标点与全局/局部路径。否则 Nav2 目标取消了, 但 startMotion 的
+          //   A* 兜底仍按 goal_received_ 朝旧目标开 -> 表现为"点了取消, 车还在走"。
+          if (parameter.as_bool()) {
+            {
+              std::lock_guard<std::mutex> lock(state_.motion_mutex_);
+              state_.goal_received_ = false;
+              state_.goal_x_ = 0.0F;
+              state_.goal_y_ = 0.0F;
+              state_.motion_plan_.clear();
+              state_.motion_plan_received_ = false;
+              state_.local_plan_.clear();
+              state_.local_plan_received_ = false;
+            }
+            state_.motion_stop_requested_.store(true);
+            state_.setMotionStatus("已停止: 目标点已取消");
+            RCLCPP_INFO(
+              get_logger(),
+              "已取消网页目标点: 目标/路径已清除, 并请求停车");
+          }
+        } else if (name == "costmap_auto_clear_enabled") {
+          // 代价图周期性自动清理开关 (仅静止/未导航时触发)
+          state_.costmap_auto_clear_enabled_ = parameter.as_bool();
+        } else if (name == "costmap_auto_clear_period") {
+          state_.costmap_auto_clear_period_ = parameter.as_double();
+        } else if (name == "costmap_auto_clear_move_eps") {
+          state_.costmap_auto_clear_move_eps_ = parameter.as_double();
         } else if (name == "export_map_dir") {
           state_.export_map_dir_ = parameter.as_string();
         } else if (name == "export_map_name") {
@@ -764,6 +807,11 @@ rcl_interfaces::msg::SetParametersResult RealtimePgmNode::parameterCallback(
       new_motion_target_speed,
       new_motion_lookahead,
       new_motion_rate_hz);
+
+    // 把最新参数推给 io 发布器: can_enabled / 速度量化系数 / 点云限流等
+    //   原来只在构造时注入一次, `ros2 param set` 会返回"成功"但实际不生效
+    //   (典型表现: 热打开 can_enabled 后仍然没有 CAN 报文 -> 车不动)。
+    refreshPublisherParams();
 
     result.successful = true;
     result.reason = "参数更新成功";

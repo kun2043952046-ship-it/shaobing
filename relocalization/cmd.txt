@@ -3,7 +3,7 @@
 # 本包仅作历史对照, 两边代码已分叉, 勿在此继续改 3D 重定位。
 # =====================================================================================
 
-# ================= test_relocalization (重定位独立包) 启动方式 =================
+# ================= relocalization (3D 重定位独立包) 启动方式 =================
 # 定位: 独立自用, 继承自 test_draw_pgm_realtime 的建图/历史缓冲/位姿修正,
 #   继续开发重定位功能。与原包不要同时运行
 #   (都消费 /cloud_registered, 都发 /realtime_pgm/* 话题)。
@@ -12,11 +12,11 @@
 cd /home/lele/aaaaa_mine_NJIT_Vision_Gen2/Navigation
 source /opt/ros/humble/setup.bash
 source /home/lele/source_code_from_git/ws_livox/install/setup.bash
-colcon build --packages-select test_relocalization
+colcon build --packages-select relocalization
 source install/setup.bash
 
 # ---------- 启动 (一键: Livox 驱动 + FAST-LIO + 重定位节点 + 网页查看器) ----------
-ros2 launch test_relocalization relocalization.launch.py
+ros2 launch relocalization relocalization.launch.py
 
 # ---------- 网页地址 ----------
 http://<本机IP>:1727/
@@ -27,20 +27,20 @@ http://<本机IP>:1727/
 
 # ---------- 常用启动参数 ----------
 # FAST-LIO 已在外部运行 (不拉起驱动与 FAST-LIO):
-ros2 launch test_relocalization relocalization.launch.py with_driver:=false
+ros2 launch relocalization relocalization.launch.py with_driver:=false
 
 # 不启动网页查看器:
-ros2 launch test_relocalization relocalization.launch.py with_viewer:=false
+ros2 launch relocalization relocalization.launch.py with_viewer:=false
 
 # 改 FAST-LIO 配置文件 (默认 avia.yaml, MID360):
-ros2 launch test_relocalization relocalization.launch.py config_file:=avia.yaml
+ros2 launch relocalization relocalization.launch.py config_file:=avia.yaml
 
 # ---------- 节点参数 (launch 后也可热改, 与 ros2 param set 等效) ----------
 # 单独启动节点 (不带 launch):
-ros2 run test_relocalization test_relocalization_node --ros-args \
-  --params-file src/../test/test_relocalization/config/relocalization.yaml
+ros2 run relocalization test_relocalization_node --ros-args \
+  --params-file src/../relocalization/config/relocalization.yaml
 # 常用覆盖: 配准容差口径建议 resolution 0.05 + dilate 2 (与实测一致)
-ros2 run test_relocalization test_relocalization_node --ros-args \
+ros2 run relocalization test_relocalization_node --ros-args \
   -p resolution:=0.05 -p dilate:=2 -p history_min_hits:=2
 
 # ---------- 关键参数热改 (网页 /set 或命令行) ----------

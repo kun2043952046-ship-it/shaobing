@@ -94,8 +94,8 @@ bt_navigator:
     #   (a) 直接按该字符串当文件路径打开 (绝对路径, 或相对"进程工作目录"的路径);
     #   (b) 打不开时退回 nav2_bt_navigator 包的 behavior_trees/ 目录里找。
     # 它【不会】去 ament 索引里按 "包名/相对路径" 解析, 所以单靠本 yaml 里写的
-    # "test_navigation/config/xxx.xml" 是打不开的, 会报
-    #   "Couldn't open input XML file: test_navigation/config/xxx.xml"
+    # "real_navigation/config/xxx.xml" 是打不开的, 会报
+    #   "Couldn't open input XML file: real_navigation/config/xxx.xml"
     # -> bt_navigator 激活失败 -> NavigateToPose 动作服务器不可用 ->
     # planner_server 永不被调用 -> 网页点击目标后一条 /plan 都没有。
     # 真正的兜底在 realtime_pgm.launch.py: 它用 nav2_common 的 RewrittenYaml 把
@@ -122,7 +122,7 @@ controller_server:
     goal_checker_plugins: [goal_checker]
     controller_plugins: [FollowPath]
     # 【本工程必须放宽, 否则导航会被误判中止 -> 路线不再更新】
-    # 真正驱动底盘的是 test_navigation 下发的 CAN 运动帧; Nav2 的
+    # 真正驱动底盘的是 real_navigation 下发的 CAN 运动帧; Nav2 的
     # controller 只是"旁观者": 它算出的 /cmd_vel 不作用于车体, 但它仍用
     # SimpleProgressChecker 判断"10 s 内必须移动 0.5 m"。于是只要出现下列任一
     # 情况, 就会被判失败:
@@ -260,7 +260,7 @@ local_costmap:
           raytrace_min_range: 0.0
         clear_ring:
           # 纯清除射线源 (只 clearing, marking 必须 false):
-          #   点云是 test_navigation 每帧发来的一圈 base_link 系稀疏点
+          #   点云是 real_navigation 每帧发来的一圈 base_link 系稀疏点
           #   (半径 clear_ring_radius, 默认 1.2 m)。obstacle_layer 会从车体原点
           #   向每个点连线, 射线穿过的旧红格被清成空闲 —— 这是"红色代价区域
           #   跟随绿色障碍消失"的主要清除手段:
@@ -333,7 +333,7 @@ global_costmap:
           raytrace_max_range: 30.0
           raytrace_min_range: 0.0
         dynamic_obstacles:
-          # 临时/可变障碍 (网页"锁定历史累计图"后由 test_navigation
+          # 临时/可变障碍 (网页"锁定历史累计图"后由 real_navigation
           # 发布): 已从静态历史图里剔除, 不会永久烧进地图, 但仍在此 marking
           # 参与全局重规划。未锁定时该话题无数据, 等价于未启用。
           # 开启 clearing 的原因同 local_costmap: 全局代价地图同样是累积式,

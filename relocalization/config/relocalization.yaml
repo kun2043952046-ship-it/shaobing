@@ -59,7 +59,7 @@
         # ---- 历史图导出 / 导入 (先验地图接口) ----
         # 默认落在包内 prior_map/ (随工程保存, 重启不丢); launch 可用
         #   prior_map_dir:=<路径> 覆盖, 且会自动同步给 3D 节点的 prior_map_path。
-        export_map_dir: /home/lele/aaaaa_mine_NJIT_Vision_Gen2/Navigation/test/test_relocalization/prior_map
+        export_map_dir: /home/lele/aaaaa_mine_NJIT_Vision_Gen2/Navigation/relocalization/prior_map
         export_map_name: map_export.zip
         # 导出 map.pcd 时的体素降采样边长 (m): 0.05 兼顾体积与精度,
         #   <=0 表示原样导出 (300 s 历史最多可达 1500 万点, 文件极大)
@@ -73,7 +73,7 @@
         relocalization_3d:
           ros__parameters:
             cloud_topic: /cloud_registered
-            prior_map_path: /home/lele/aaaaa_mine_NJIT_Vision_Gen2/Navigation/test/test_relocalization/prior_map/map_clouds.bin
+            prior_map_path: /home/lele/aaaaa_mine_NJIT_Vision_Gen2/Navigation/relocalization/prior_map/map_clouds.bin
             map_poll_period_sec: 1.0
             enabled: false
             rate_hz: 2.0
@@ -87,6 +87,19 @@
             # 单次修正跳变上限 (m), 防误匹配搬飞; EMA 平滑 (1=不平滑)
             correction_max_delta_m: 1.0
             ema_alpha: 0.5
+            # ---- 发车点初始位姿基座 (map 系, m / rad) ----
+            # 只在先验图加载后的首次配准 (need_init_) 生效: 以 (init_x, init_y,
+            #   init_yaw) 为基座叠加 8 个 yaw 假设做 GICP, 收敛后改为跟踪本次
+            #   结果, 不再使用这三个参数。运行时 ros2 param set 无效, 改完需重启
+            #   节点并重新锁定一次 (重载先验图才会回到初始化模式)。
+            # 场地 (RMUL2027 3v3, 12.6x8.6 m): x ∈ [-6.30, 6.30],
+            #   y ∈ [-4.30, 4.30], 原点在场地中心。
+            # 当前按"发车点 1.6 m 内缩"给定: (-(8-1.6), 4-1.6) = (-6.4, 2.4)。
+            #   注意 x=-6.4 比场地 xmin(-6.30) 还外 0.1 m, 若实测发车点应为
+            #   "距左侧墙 1.6 m" 则改成 -4.7; y 同理若按 ymax-1.6 为 2.7。
+            init_x: -6.4
+            init_y: 2.4
+            init_yaw: 0.0
             pose_correction_topic: /pose_correction
             fitness_topic: /relocalization_3d/fitness
             map_frame: map

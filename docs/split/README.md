@@ -103,8 +103,40 @@ tools  ←  io  ←  tasks  ←  src
   共享状态聚合体；补齐了原先为空的 `hold_point.cpp`、缺失的 `importHistoryMap`，并把错放在
   `map_render.cpp` 的 `exportHistoryMap` 归位到 `map_io.cpp`。
 - `src/`：`realtime_pgm_node.hpp/.cpp` 只做装配，`callbacks.cpp` / `parameter_callback.cpp` 为成员实现。
-- 构建：根 `CMakeLists.txt` 一条命令编出 `test_navigation_node`
+- 构建：根 `CMakeLists.txt` 一条命令编出 `real_navigation_node`
   （`cmake -S . -B build_nav && cmake --build build_nav -j`，已实测 0 error）。
+
+**已完成打包（2026-11-08）**：`Navigation/` 变成可被 colcon 识别的 ament 包。
+- **包名定为 `real_navigation`**（可执行 `real_navigation_node`、ROS 节点名 `real_navigation`），
+  与 `test/` 下的旧包 `test_navigation` 彻底不再重名。
+- `package.xml`（`real_navigation`）+ 根 `CMakeLists.txt`（三库一可执行 + install 规则）。
+- `launch/realtime_pgm.launch.py`（从 `test/test_navigation/launch/` 搬入，包名/可执行名/`target_node` 已同步）、
+  `scripts/{nav2_bridge,pgm_viewer,diag_logger}.py`、`debug_log/`（调试产物目录）。
+- `test/COLCON_IGNORE`：改名后已无重名冲突，保留它只是为了不让 colcon 顺带编译
+  `test/` 下的 8 个旧包（省内存）。
+- 注意：工作区顶层 `log/` 是 colcon 自己的构建日志目录，故调试日志目录定名
+  `share/real_navigation/debug_log`（launch 的 `debug_log_dir` 默认值已同步）。
+- 已实测：`cmake` 配置通过、`-j2` 编译 0 error、`cmake --install` 布局正确、
+  `ros2 launch real_navigation realtime_pgm.launch.py --show-args` 可正常枚举参数。
+
+**3D 重定位独立成包（2026-11-08）**：`test/test_relocalization` → `Navigation/relocalization`，
+包名 `test_relocalization` → **`relocalization`**（节点名 `relocalization_3d` 不变）。
+于是主启动不再依赖 `test/` 目录。
+
+- **colcon 发现注意**：`Navigation/` 自身是包（`package.xml` 在根），colcon 不会向下发现
+  嵌套包，因此 `Navigation/relocalization` 必须显式指定 base-path：
+  ```bash
+  cd /home/lele/aaaaa_mine_NJIT_Vision_Gen2
+  export CMAKE_BUILD_PARALLEL_LEVEL=2 MAKEFLAGS=-j2
+  colcon build --base-paths Navigation Navigation/relocalization \
+    --packages-select real_navigation relocalization \
+    --symlink-install --executor sequential --parallel-workers 1 \
+    --cmake-args -DBUILD_TESTING=OFF
+  source install/setup.bash
+  ```
+- `relocalization` 依赖 PCL/GICP，编译较慢且吃内存，务必保持 `-j2`。
+- `config/relocalization.yaml` 里的 `export_map_dir` / `prior_map_path` 已改指向
+  `Navigation/relocalization/prior_map/`。
 
 判定规则（搬代码时照着问）：
 
@@ -171,6 +203,6 @@ tools  ←  io  ←  tasks  ←  src
 
 顶层 `Navigation/{config,tools,io,tasks,src}` 目前**不是 ROS 包**（`colcon` 只认含 `package.xml` 的目录）。要能编译，需在 `Navigation/` 根放 `package.xml` + `CMakeLists.txt`，或建一个 `nav_core` 包内含这五个子目录。推荐三库一可执行：
 
-- `nav_tools`（STATIC，无 ROS）→ `nav_io`（STATIC，需要 rclcpp/消息）→ `nav_tasks`（STATIC）→ `test_navigation_node`（可执行）。
+- `nav_tools`（STATIC，无 ROS）→ `nav_io`（STATIC，需要 rclcpp/消息）→ `nav_tasks`（STATIC）→ `real_navigation_node`（可执行）。
 
 具体 CMake 写法见 `06_other_files.md` 第 3 节。

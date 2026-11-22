@@ -182,6 +182,78 @@ void RealtimePgmNode::goalPoseCallback(const geometry_msgs::msg::PoseStamped::Sh
     state_.motion_goal_check_replan_ = false;
     // 职责: 存网页 A* 终点 (x,y), 清零到达校验重试计数
   }
+// ==================== 代价图周期性自动清理 ====================
+// obstacle_layer 是累积栅格: 旧标记只能被 raytrace 清除射线擦掉, 而 Nav2 的射线是
+//   "传感器原点 -> 每个点"的直线, 打到障碍就停 -> 障碍背后的径向阴影里没有任何
+//   射线经过, 那些格子就永久残留成网页上的长条红区; 而且 clear_entirely 清完之后
+//   层内标记/当前观测会在下一帧(10 Hz)把红区贴回来, 于是看起来"刷新清不掉"。
+// 兜底: 车静止且未导航时, 每 costmap_auto_clear_period_ 秒整体清一次局部+全局代价
+//   地图, 让残留最多存活一个周期; 行驶中绝不触发, 避免打断 local_costmap 的避障
+//   连续性。参数: costmap_auto_clear_enabled / _period / _move_eps。
+void RealtimePgmNode::costmapAutoClearTick()
+{
+  if (!state_.costmap_auto_clear_enabled_ || !nav2_client_) {
+    return;
+  }
+
+  const rclcpp::Time now = get_clock()->now();
+
+  bool navigating = false;
+  bool odom_ok = false;
+  double x = 0.0;
+  double y = 0.0;
+
+  {
+    std::lock_guard<std::mutex> lock(state_.motion_mutex_);
+    odom_ok = state_.odom_received_;
+    x = state_.odom_x_;
+    y = state_.odom_y_;
+    // 导航中: 正在下发运动帧 / 仍有目标点 / Nav2 全局路径仍在刷新
+    const bool plan_fresh = state_.motion_plan_received_ &&
+      (now - state_.motion_plan_recv_time_).seconds() <
+      state_.motion_plan_timeout_ * 2.0;
+    navigating = state_.motion_active_ || state_.goal_received_ || plan_fresh;
+  }
+
+  if (!odom_ok || navigating) {
+    auto_clear_pose_valid_ = false;   // 退出静止态, 下次静止重新开始计时
+    return;
+  }
+
+  if (!auto_clear_pose_valid_) {
+    auto_clear_pose_valid_ = true;
+    auto_clear_last_x_ = x;
+    auto_clear_last_y_ = y;
+    auto_clear_idle_since_ = now;
+    return;
+  }
+
+  // 位移超过阈值 -> 仍在移动或被推动, 重置静止计时
+  if (std::hypot(x - auto_clear_last_x_, y - auto_clear_last_y_) >
+    state_.costmap_auto_clear_move_eps_)
+  {
+    auto_clear_last_x_ = x;
+    auto_clear_last_y_ = y;
+    auto_clear_idle_since_ = now;
+    return;
+  }
+
+  if ((now - auto_clear_idle_since_).seconds() <
+    state_.costmap_auto_clear_period_)
+  {
+    return;
+  }
+
+  nav2_client_->clearCostmaps();
+  auto_clear_idle_since_ = now;
+
+  RCLCPP_INFO(
+    get_logger(),
+    "车已静止 %.1f s 且未导航: 自动清空代价地图 "
+    "(清除 obstacle_layer 阴影残留红区)",
+    state_.costmap_auto_clear_period_);
+}
+
 void RealtimePgmNode::renderTimerCallback()
   {
     const bool reset_history = state_.history_reset_requested_.exchange(false);
@@ -212,9 +284,28 @@ void RealtimePgmNode::renderTimerCallback()
         std::lock_guard<std::mutex> lock(state_.cloud_mutex_);
         state_.history_.clear();
       }
-      RCLCPP_INFO(get_logger(), "历史累计图已清空, 开始重新累积");
+      // 导入的成品图也必须一起丢弃: mergeImportedMap 每帧都把导入图的占据格
+      //   叠到历史图上(仅覆盖未知格), 而它与 history_ 是两套数据。只清 history_
+      //   而不清 imported_map_*, 表现就是"点了刷新累计图, 旧地图轮廓还在"。
+      {
+        std::lock_guard<std::mutex> lock(state_.imported_map_mutex_);
+        state_.imported_map_pixels_.clear();
+        state_.imported_map_width_ = 0;
+        state_.imported_map_height_ = 0;
+        state_.imported_map_valid_ = false;
+      }
+      RCLCPP_INFO(
+        get_logger(),
+        "历史累计图已清空 (含之前导入的成品图), 开始重新累积");
       if (nav2_client_) {
         nav2_client_->clearCostmaps();
+      }
+      // 立即发布一张空白历史图: 修复"点刷新累计图却看不到变化"。
+      //   下面若 state_.received_cloud_ 为 false 会直接 return(点云中断/雷达未起),
+      //   那样历史图一帧都不会重渲染, 网页只能继续显示上一张旧图 -> 看起来像残留。
+      {
+        std::lock_guard<std::mutex> lock(state_.config_mutex_);
+        map_renderer_->renderHistoryPgm({}, state_.config_);
       }
     }
 
@@ -258,6 +349,39 @@ void RealtimePgmNode::motionTimerCallback()
       motion_controller_->startMotion();
     } else if (stop_requested) {
       motion_controller_->stopMotion("");
+    }
+
+    // ---- 运动状态回显 (5 Hz 节流) ----
+    // 把"是否在运动 / 是否处于等待兜底态 / 拒绝原因"以 JSON 发给网页,
+    // 让"点了开始运动却不动"的原因直接显示在页面上, 不必翻终端 WARN。
+    if (motion_status_publisher_ &&
+      motion_status_publisher_->get_subscription_count() > 0)
+    {
+      static rclcpp::Time last_status_pub(0, 0, RCL_ROS_TIME);
+      const rclcpp::Time status_now = get_clock()->now();
+
+      if ((status_now - last_status_pub).seconds() >= 0.2) {
+        last_status_pub = status_now;
+
+        bool m_active = false;
+        bool m_waiting = false;
+
+        {
+          std::lock_guard<std::mutex> lock(state_.motion_mutex_);
+          m_active = state_.motion_active_;
+          m_waiting = state_.motion_waiting_;
+        }
+
+        std_msgs::msg::String status_msg;
+        status_msg.data = "{\"active\":";
+        status_msg.data += m_active ? "true" : "false";
+        status_msg.data += ",\"waiting\":";
+        status_msg.data += m_waiting ? "true" : "false";
+        status_msg.data += ",\"status\":\"";
+        status_msg.data += state_.motionStatusSnapshot();
+        status_msg.data += "\"}";
+        motion_status_publisher_->publish(status_msg);
+      }
     }
 
     // -------- 追击模式优先接管 (与占点/导航互斥) --------

@@ -1,9 +1,9 @@
 <?xml version="1.0"?>
 <?xml-model href="http://download.ros.org/schema/package_format3.xsd" schematypens="http://www.w3.org/2001/XMLSchema"?>
 <package format="3">
-  <name>test_relocalization</name>
+  <name>relocalization</name>
   <version>0.0.0</version>
-  <description>重定位测试包 (C++)</description>
+  <description>3D 重定位包 (GICP scan-to-map -> /pose_correction + map->odom TF)</description>
   <maintainer email="17518973987@163.com">lele</maintainer>
   <license>Apache-2.0</license>
 

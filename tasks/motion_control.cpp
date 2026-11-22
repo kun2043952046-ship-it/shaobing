@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <cstdio>
 #include <cstring>
 #include <filesystem>
 #include <limits>
@@ -281,6 +282,7 @@ void MotionController::startMotion()
     }
 
     if (!odom_ok) {
+      s_.setMotionStatus("未开始: 未收到里程计 (/Odometry)");
       RCLCPP_WARN(logger_, "无法开始运动: 未收到里程计 (/Odometry)");
       return;
     }
@@ -293,6 +295,8 @@ void MotionController::startMotion()
     const bool have_plan = plan_ok && plan_size >= 2;
 
     if (!have_plan && !goal_ok) {
+      s_.setMotionStatus(
+        "未开始: 没有 Nav2 /plan, 也没有网页目标点 (先在地图上点目标)");
       RCLCPP_WARN(
         logger_,
         "无法开始运动: 未收到有效的 Nav2 全局路径 (/plan), 也未收到 Web 目标点, "
@@ -301,6 +305,14 @@ void MotionController::startMotion()
     }
 
     if (have_plan && dist_end <= s_.motion_goal_tolerance_) {
+      {
+        char buf[160];
+        std::snprintf(
+          buf, sizeof(buf),
+          "未开始: 距目标 %.2f m 已在阈值 %.2f m 内, 无需运动",
+          dist_end, s_.motion_goal_tolerance_);
+        s_.setMotionStatus(buf);
+      }
       RCLCPP_INFO(
         logger_,
         "当前位置距目标 %.3f m 已在阈值 %.3f m 内, 无需运动",
@@ -322,6 +334,14 @@ void MotionController::startMotion()
     }
 
     if (have_plan) {
+      {
+        char buf[160];
+        std::snprintf(
+          buf, sizeof(buf),
+          "进行中: 跟随 Nav2 /plan (%zu 点), 距目标 %.2f m",
+          plan_size, dist_end);
+        s_.setMotionStatus(buf);
+      }
       RCLCPP_INFO(
         logger_,
         "开始运动: 跟随全局路径 (%zu 点), 距目标 %.2f m, 目标速度 %.2f m/s",
@@ -329,6 +349,13 @@ void MotionController::startMotion()
         dist_end,
         s_.motion_target_speed_);
     } else {
+      {
+        char buf[160];
+        std::snprintf(
+          buf, sizeof(buf),
+          "进行中: 无 /plan, 由 A* 兜底驶向目标 (距目标 %.2f m)", dist_end);
+        s_.setMotionStatus(buf);
+      }
       RCLCPP_WARN(
         logger_,
         "开始运动: 暂无可用 Nav2 全局路径 (/plan), 交由自建 A* 兜底规划器接管 "
@@ -362,8 +389,10 @@ void MotionController::stopMotion(const char * reason)
 
     if (was_active) {
       if (reason != nullptr && reason[0] != '\0') {
+        s_.setMotionStatus(std::string("已停止: ") + reason);
         RCLCPP_WARN(logger_, "已停止运动: %s", reason);
       } else {
+        s_.setMotionStatus("已停止");
         RCLCPP_INFO(logger_, "已停止运动");
       }
     }

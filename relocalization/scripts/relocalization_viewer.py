@@ -10,7 +10,7 @@
 #   - 锁定基准时自动把历史点云队列导出为 map.pgm/map.yaml/map_clouds.bin
 #     (固定 export_dir, 每次覆盖), 供 3D 重定位节点作先验地图;
 #     解锁时自动清空历史点云 (放弃旧地图), 保证下次锁定导出纯新地图。
-# 运行: ros2 run test_relocalization relocalization_viewer.py
+# 运行: ros2 run relocalization relocalization_viewer.py
 # 网页: http://<ip>:1727/
 
 import json

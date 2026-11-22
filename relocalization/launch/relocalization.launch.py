@@ -72,7 +72,7 @@ def generate_launch_description():
     #      - 修正量改发 /pose_correction_2d (仅供对比调试),
     #        /pose_correction 由 3D 节点独占发布。
     relocalization_node = Node(
-        package='test_relocalization',
+        package='relocalization',
         executable='test_relocalization_node',
         output='screen',
         parameters=[
@@ -90,7 +90,7 @@ def generate_launch_description():
     #    /pose_correction 与 map->odom TF)
     #    先验地图路径由 prior_map_dir 拼出, 与 2D 节点导出目录严格一致。
     relocalization_3d = Node(
-        package='test_relocalization',
+        package='relocalization',
         executable='relocalization_3d',
         output='screen',
         parameters=[
@@ -103,7 +103,7 @@ def generate_launch_description():
 
     # 5) 网页查看器 (精简版: 地图/点云/位姿显示 + 参数热改, 无导航控制)
     viewer = Node(
-        package='test_relocalization',
+        package='relocalization',
         executable='relocalization_viewer.py',
         output='screen',
         condition=IfCondition(with_viewer),

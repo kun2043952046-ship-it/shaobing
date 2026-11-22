@@ -2,6 +2,13 @@
 build/
 install/
 log/
+build_nav/
+build_old_*/
+install_old_*/
+
+# 运行期调试产物 (逐帧统计 CSV + 异常帧 PCD 快照)
+debug_log/*.csv
+debug_log/*.pcd
 
 # local backups and large map binaries
 backups/

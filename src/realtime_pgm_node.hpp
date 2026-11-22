@@ -102,6 +102,13 @@ private:
   void goalPoseCallback(const geometry_msgs::msg::PoseStamped::SharedPtr msg);
   void renderTimerCallback();
   void motionTimerCallback();
+  // 代价图周期性自动清理: 仅在"车静止且未导航"时触发 (obstacle_layer 阴影残留兜底)
+  void costmapAutoClearTick();
+  // 参数热更新后把最新参数推给 io 发布器。
+  //   之前 can_enabled / vx_scale / 点云限流等参数只在构造时注入一次, 于是
+  //   `ros2 param set` 虽然返回 successful, 实际不生效 (静默无效) —— 特别是
+  //   can_enabled 热打开后仍然不写 CAN, 表现为"参数改了车还是不动"。
+  void refreshPublisherParams();
   rcl_interfaces::msg::SetParametersResult parameterCallback(
     const std::vector<rclcpp::Parameter> & parameters);
 
@@ -124,6 +131,8 @@ private:
   rclcpp::Publisher<nav_msgs::msg::Path>::SharedPtr chase_viz_publisher_;
   rclcpp::Publisher<nav_msgs::msg::Path>::SharedPtr chase_track_publisher_;
   rclcpp::Publisher<std_msgs::msg::String>::SharedPtr chase_status_publisher_;
+  // 运动状态回显 (JSON, 5 Hz 节流): 供网页显示运动被拒/正在跟随的原因
+  rclcpp::Publisher<std_msgs::msg::String>::SharedPtr motion_status_publisher_;
   rclcpp::Subscription<nav_msgs::msg::Odometry>::SharedPtr odom_subscription_;
   rclcpp::Subscription<nav_msgs::msg::Path>::SharedPtr plan_subscription_;
   rclcpp::Subscription<nav_msgs::msg::Path>::SharedPtr local_plan_subscription_;
@@ -132,6 +141,13 @@ private:
   rclcpp::Publisher<nav_msgs::msg::Path>::SharedPtr astar_plan_publisher_;
   rclcpp::TimerBase::SharedPtr motion_timer_;
   rclcpp::Publisher<std_msgs::msg::UInt8MultiArray>::SharedPtr motion_publisher_;
+
+  // ---- 代价图周期性自动清理 (仅静止/未导航时) 的巡检状态 ----
+  rclcpp::TimerBase::SharedPtr costmap_auto_clear_timer_;
+  double auto_clear_last_x_{0.0};      // 上次巡检位姿 (判断是否静止)
+  double auto_clear_last_y_{0.0};
+  bool auto_clear_pose_valid_{false};
+  rclcpp::Time auto_clear_idle_since_{0, 0, RCL_ROS_TIME};  // 开始静止的时刻
   // socket fd / 限频时间点 / 发送计数由 io/CanBus 持有 (见 can_bus_)
   rclcpp::node_interfaces::OnSetParametersCallbackHandle::SharedPtr parameter_callback_handle_;
   // ---------- io 层对象 (唯一接触 ROS 话题/服务/socket/文件的地方) ----------

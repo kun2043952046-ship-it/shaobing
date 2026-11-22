@@ -1,7 +1,7 @@
 # ==================== 基础建图 (写入 Config) ====================
 resolution: 0.03                       # double, 默认 0.03
 zmin: -2.25                            # double, 默认 -2.25
-zmax: 0.22                             # double, 默认 0.22
+zmax: 0.30                             # double, 默认 0.30
 dilate: 1                              # int, 默认 1
 baseline_dilate: -1                    # int, 默认 -1
 self_filter_size: 1.0                  # double, 默认 1.0
@@ -147,7 +147,7 @@ chase_viz_topic: "/chase_viz"          # std::string, 默认 "/chase_viz"
 chase_track_topic: "/chase_track"      # std::string, 默认 "/chase_track"
 
 # ==================== SocketCAN 直发 ====================
-can_enabled: false                     # bool, 默认 false
+can_enabled: true                      # bool, 默认 true (直发 SocketCAN)
 can_interface: "can0"                  # std::string, 默认 "can0"
 can_id: 0xFF                           # int, 默认 0xFF
 can_send_period_ms: 10                 # int, 默认 10
