@@ -59,6 +59,7 @@ import json
 import math
 import os
 import shutil
+import struct
 import threading
 import time
 import zipfile
@@ -84,7 +85,7 @@ except Exception:  # noqa: B902
     CancelGoal = None
 from sensor_msgs.msg import Image, PointCloud2
 from sensor_msgs_py import point_cloud2 as pc2
-from std_msgs.msg import UInt8MultiArray, String
+from std_msgs.msg import Float64, String, UInt8MultiArray
 
 try:
     from nav2_msgs.action import NavigateToPose
@@ -170,7 +171,10 @@ padding:1px 4px;width:92px;font:12px monospace}</style>
 <body style="font-family:sans-serif;background:#222;color:#ddd;margin:12px">
 <h3 style="margin:4px 0">Realtime PGM <span style="font-size:13px;color:#888">+ 实时点云侧视图</span></h3>
 <div id="status" style="color:#8c8">connecting...</div>
-<div id="pose" style="color:#fa6">pose: waiting odometry ...</div>
+<div style="display:flex;gap:24px;flex-wrap:wrap;align-items:baseline">
+  <div id="pose" style="color:#fa6">pose: waiting odometry ...</div>
+  <div id="fit3d" style="color:#888;font-size:13px">3D fitness: 未运行</div>
+</div>
 <div id="plan" style="color:#8cf;font-size:13px">Nav2 导航: 单击地图发送目标点, 右键地图或按钮取消 (需 with_nav2:=true 启动 Nav2 与 nav2_bridge)</div>
 <div style="display:flex;flex-wrap:wrap;gap:18px;align-items:flex-start;margin:10px 0">
   <div>
@@ -1094,7 +1098,17 @@ function pollPose(){
       el.style.color=(p.age>2)?'#f66':'#fa6';
     }else{
       el.textContent='pose: waiting odometry ...';
-      el.style.color='#fa6'}}).catch(function(){})}
+      el.style.color='#fa6'}
+    /* 3D 配准置信度实时值: null=未运行, <0=本次未收敛 */
+    var fe=document.getElementById('fit3d');
+    if(fe){
+      if(p.fit3d===null||p.fit3d===undefined){
+        fe.textContent='3D fitness: 未运行';fe.style.color='#888'}
+      else if(p.fit3d<0){
+        fe.textContent='3D fitness: 未收敛';fe.style.color='#f66'}
+      else{
+        fe.textContent='3D fitness: '+p.fit3d.toFixed(3);fe.style.color='#8c8'}
+    }}).catch(function(){})}
 var imgh=document.getElementById('imgh');
 var histstat=document.getElementById('histstat');
 var mapFail=0;
@@ -1481,6 +1495,10 @@ class PgmViewer(Node):
         #   锁定历史累计图时同步它的 enabled (锁定=启用, 解锁=停用),
         #   并在锁定时自动把先验地图 (map_clouds.bin) 导出到 export_map_dir。
         self.declare_parameter('target_node_3d', '/relocalization_3d')
+        # 3D 配准置信度话题 (relocalization_3d 发布, Float64; <0 = 本次未收敛):
+        #   仅用于网页顶端的实时 fitness 显示, 不参与任何控制逻辑。
+        self.declare_parameter(
+            'fitness_topic', '/relocalization_3d/fitness')
         # 注意 (勿再加参数): 车体中心位姿本文件统一由 _base_pose() 计算, 它只依赖
         # 上面的 lidar_to_base_x/y (雷达系表达)。切勿再引入一份 "base_to_lidar"
         # 外参用于本文件的几何复算 —— 那会与 lidar_to_base 各算一套车体中心,
@@ -1495,6 +1513,7 @@ class PgmViewer(Node):
         self.target_node = self.get_parameter('target_node').value
         self.target_node_3d = str(
             self.get_parameter('target_node_3d').value)
+        self.fitness_topic = str(self.get_parameter('fitness_topic').value)
         http_port = int(self.get_parameter('http_port').value)
         odom_topic = self.get_parameter('odom_topic').value
         self.correction_topic = \
@@ -1548,6 +1567,10 @@ class PgmViewer(Node):
         self.set_lock = threading.Lock()
         self.latest_odom = None
         self.odom_lock = threading.Lock()
+        # 3D 配准 fitness (relocalization_3d 每次尝试都发):
+        #   None = 尚未收到 / 节点未运行, <0 = 本次未收敛 (网页顶端显示)
+        self.fit3d = None
+        self.fit_lock = threading.Lock()
         # map->odom 修正量 (SE(3)): 完整保存 6 自由度 —— 统一按 SE(3) 处理,
         # 只取 yaw 会让网页显示的位姿与地图错位。
         self.correction_trans = [0.0, 0.0, 0.0]      # x, y, z
@@ -1643,9 +1666,12 @@ class PgmViewer(Node):
                     with viewer.history_lock:
                         final_shape = None if viewer.latest_history_image is None \
                             else viewer.latest_history_image.shape
+                    with viewer.fit_lock:
+                        fit3d = viewer.fit3d
                     if odom is None:
+                        # 无里程计时也要把 fitness 带出, 顶端仍可看配准置信度
                         self.reply(
-                            200, json.dumps({'ok': False}),
+                            200, json.dumps({'ok': False, 'fit3d': fit3d}),
                             ctype='application/json')
                         return
                     cos_yaw = math.cos(odom['yaw'])
@@ -1668,6 +1694,8 @@ class PgmViewer(Node):
                         'age': round(time.monotonic() - odom['t'], 2),
                         # 是否已叠加 map->odom 修正量 (网页据此提示 SE3 生效)
                         'corrected': bool(odom.get('corrected', False)),
+                        # 3D 配准置信度: None=节点未运行/未收到, <0=本次未收敛
+                        'fit3d': fit3d,
                         'xmin': meta['xmin'],
                         'ymin': meta['ymin'],
                         'res': meta['res'],
@@ -2012,6 +2040,9 @@ class PgmViewer(Node):
         self.history_sub = self.create_subscription(
             Image, history_topic, self.on_history_image,
             qos_profile_sensor_data)
+        # 3D 配准置信度: 仅供网页顶端实时显示 (<0 = 本次未收敛)
+        self.fitness_sub = self.create_subscription(
+            Float64, self.fitness_topic, self.on_fitness3d, 10)
 
         # Nav2 全局/局部路径与代价地图订阅
         # (volatile + best_effort 订阅对 volatile/reliable、transient_local
@@ -2132,6 +2163,12 @@ class PgmViewer(Node):
             self.correction_quat = [
                 float(q.x), float(q.y), float(q.z), float(q.w)]
             self.correction_received = True
+
+    # ---------- 3D 配准置信度 (relocalization_3d/fitness) ----------
+    def on_fitness3d(self, msg):
+        # 每次配准尝试都发; <0 表示本次未收敛 (节点用 -1 表达)
+        with self.fit_lock:
+            self.fit3d = float(msg.data)
 
     # ---------- 里程计订阅（角色在 map 系的实时位姿） ----------
     def on_odom(self, msg):
@@ -3176,12 +3213,27 @@ class PgmViewer(Node):
         if not self._set_bool_trigger('export_map_request', True):
             return False, '导出请求失败 (节点未响应)'
 
-        # map_clouds.bin 在渲染定时器内最后写出: 等它出现即表示三件套写完
+        # map_clouds.bin 在渲染定时器内最后写出: 等它出现即表示三件套写完。
+        # 仅"文件存在"不够: 若导出时历史队列为空, 节点也会写出 12 字节的
+        #   0 帧文件 (magic + frame_count=0), 3D 侧会报"先验地图帧数异常: 0"
+        #   并继续用旧图 -> 这里直接按帧数校验, 避免"看起来导出成功"的假象。
         bin_path = os.path.join(export_dir, 'map_clouds.bin')
         deadline = time.time() + 5.0
         while time.time() < deadline:
             if os.path.exists(bin_path):
-                self.get_logger().info('先验地图已导出: %s' % bin_path)
+                frames = 0
+                try:
+                    with open(bin_path, 'rb') as file:
+                        head = file.read(12)
+                    if len(head) == 12 and head[:8] == b'RPGMCLD1':
+                        frames = int(struct.unpack_from('<I', head, 8)[0])
+                except OSError:
+                    frames = 0
+                if frames <= 0:
+                    return False, ('导出的先验图为 0 帧 (导出时历史点云为空): %s'
+                                   % bin_path)
+                self.get_logger().info(
+                    '先验地图已导出: %s (帧数=%d)' % (bin_path, frames))
                 return True, export_dir
             time.sleep(0.05)
         return False, '导出超时: 未生成 map_clouds.bin'
@@ -3268,11 +3320,13 @@ class PgmViewer(Node):
         return True, '导入完成'
 
     def import_rmul_map(self):
-        """网页"导入rmul地图"一键按钮: 直接导入包内 maps/rmul_map.zip。
+        """网页"导入rmul地图并锁定"一键按钮: 导入包内 maps/rmul_map.zip 并锁定。
 
-        与"导入地图"(上传 zip) 的区别: 无需人工选文件, 服务端按参数
-        rmul_map_zip 读取固定地图包; 且先清空历史点云再导入, 避免旧场景的
-        残留点云与新地图叠加 (清空失败则中止, 不做半程导入)。
+        流程 (比赛不绕场场景):
+          1) 清空历史点云 (失败即中止, 不做半程导入);
+          2) 解包导入 (pgm 底图 + bin 点云), 静态图立刻为完整场地;
+          3) 自动锁定历史累计图 -> 导出先验图给 3D 重定位 (锁定瞬间
+             history_ = 导入的 2 帧, 故导出内容就是先验墙) + 同步 3D enabled。
         由 HTTP 线程调用 (轮询等待参数服务)。
         """
         zip_path = str(self.get_parameter('rmul_map_zip').value)
@@ -3294,7 +3348,22 @@ class PgmViewer(Node):
             return False, msg
 
         self.get_logger().info('RMUL 地图已导入 (%s)' % zip_path)
-        return True, 'RMUL 地图导入完成'
+
+        # 导入后自动锁定: 冻结历史图 (静态层固定为导入的全场墙) + 导出先验图
+        #   + 同步 3D 重定位 enabled。锁定失败不回滚导入 (底图已生效),
+        #   但要如实告知, 否则 3D 会继续用旧先验图。
+        lock = self.request_dynamic_lock(True)
+        if not lock.get('ok'):
+            return True, ('RMUL 地图已导入, 但锁定失败: %s (请手动点"锁定历史累计图")'
+                          % lock.get('msg', '未知原因'))
+
+        self.hist_locked = True
+        if not lock.get('exported'):
+            return True, ('RMUL 地图已导入并锁定, 但先验图导出失败: %s '
+                          '(3D 重定位可能仍用旧先验图)' % lock.get('export_msg', ''))
+
+        self.get_logger().info('RMUL 地图已导入并锁定, 先验图已导出')
+        return True, 'RMUL 地图已导入并锁定, 先验图已导出 (3D 重定位已启用)'
 
     # ---------- 网页"开始运动 / 停止运动" -> C++ 节点下发 8 字节运动帧 ----------
     def request_motion(self, start):

@@ -261,16 +261,6 @@ void RealtimePgmNode::renderTimerCallback()
     const bool export_requested = state_.export_map_requested_.exchange(false);
     const bool import_requested = state_.import_map_requested_.exchange(false);
 
-    // 导出/导入历史累计图: 独立于点云是否已到达, 也独立于动态障碍模式。
-    if (export_requested) {
-      map_io_->exportHistoryMap();
-    }
-
-    if (import_requested) {
-      map_io_->importHistoryMap();
-    }
-
-
     std::vector<Point> cloud_copy;
     std::vector<Point> dynamic_copy;
     std::deque<TimedCloud> history_copy;
@@ -307,6 +297,32 @@ void RealtimePgmNode::renderTimerCallback()
         std::lock_guard<std::mutex> lock(state_.config_mutex_);
         map_renderer_->renderHistoryPgm({}, state_.config_);
       }
+    }
+
+    // 导入 -> 导出 必须严格排在"清空"之后, 且导入早于导出:
+    //   网页"导入rmul地图并锁定"会在同一渲染周期内连续置位 clear/import/export
+    //   三个请求。若先导出(或导出与导入同周期但顺序在前), 导出的是清空后的空
+    //   队列 -> prior_map/map_clouds.bin 只有 12 字节(0 帧), 3D 侧报
+    //   "先验地图帧数异常: 0" 并退回旧图; 若清空排在导入之后, 则会把刚导入的
+    //   点云再次清掉 (表现为"导入成功但地图是空的")。
+    if (import_requested) {
+      map_io_->importHistoryMap();
+
+      // 导入后立即重渲染一次 (不依赖 received_cloud_): 否则雷达未起/点云中断时
+      //   网页仍显示导入前的空白图, 看不到导入的墙。
+      std::deque<TimedCloud> imported_history;
+      {
+        std::lock_guard<std::mutex> lock(state_.cloud_mutex_);
+        imported_history = state_.history_;
+      }
+      {
+        std::lock_guard<std::mutex> lock(state_.config_mutex_);
+        map_renderer_->renderHistoryPgm(imported_history, state_.config_);
+      }
+    }
+
+    if (export_requested) {
+      map_io_->exportHistoryMap();
     }
 
     {

@@ -85,6 +85,10 @@ public:
     init_x_ = declare_parameter<double>("init_x", 0.0);
     init_y_ = declare_parameter<double>("init_y", 0.0);
     init_yaw_ = declare_parameter<double>("init_yaw", 0.0);
+    // 先验图加载后(锁定)是否先按 init_* 发布一版临时修正: 现场场地与先验图
+    //   存在差异(如场地无围墙)时 GICP 可能长期不收敛, 此时至少让网页/Nav2 的
+    //   位姿停在正确的发车位姿, 而不是停在场地图原点。收敛后会被真实解覆盖。
+    publish_init_guess_ = declare_parameter<bool>("publish_init_guess", true);
     // ---- 输出 ----
     pose_correction_topic_ = declare_parameter<std::string>(
       "pose_correction_topic", "/pose_correction");
@@ -135,6 +139,12 @@ public:
             correction_max_delta_m_ = p.as_double();
           } else if (p.get_name() == "ema_alpha") {
             ema_alpha_ = p.as_double();
+          } else if (p.get_name() == "publish_init_guess") {
+            publish_init_guess_ = p.as_bool();
+            // 关掉后不再补发临时修正; 打开则允许下一次初始化重新发布
+            if (publish_init_guess_) {
+              init_guess_published_ = false;
+            }
           }
         }
         return result;
@@ -247,6 +257,7 @@ private:
       target_cloud_ = target;
       map_ready_ = true;
       need_init_ = true;   // 新地图 -> 下次配准走多 yaw 初始化
+      init_guess_published_ = false;   // 新地图允许重新发布一次临时修正
     }
     RCLCPP_INFO(
       get_logger(), "先验地图已加载: %zu 点(原始) -> %zu 点(体素 %.2f m)",
@@ -255,6 +266,38 @@ private:
   }
 
   // ---------------- 门控 ----------------
+
+  // 以 init_* (发车点位姿) 发布一版"临时修正": GICP 尚未收敛/尚未开始时, 也让
+  //   下游位姿先落在发车位, 而不是停在地图中心。不置 has_correction_: 仍视为
+  //   "尚未收敛", 之后首次成功的配准直接采用真实解, 不被跳变保护(1 m)拦截,
+  //   也不参与 EMA 平滑。
+  //   返回是否真的发布 (参数关闭 / 本次已发过 / 先验图未就绪 时不发)。
+  bool publishInitGuess()
+  {
+    if (!publish_init_guess_ || init_guess_published_) {
+      return false;
+    }
+
+    {
+      std::lock_guard<std::mutex> lock(map_mutex_);
+      if (!map_ready_) {
+        return false;   // 先验图未就绪, 由 alignOnce 兜底发布
+      }
+    }
+
+    corr_x_ = init_x_;
+    corr_y_ = init_y_;
+    corr_z_ = 0.0;
+    corr_yaw_ = init_yaw_;
+    init_guess_published_ = true;
+    publishCorrection(get_clock()->now());
+    RCLCPP_INFO(
+      get_logger(),
+      "已发布初始位姿临时修正: map->odom=(%.2f, %.2f, %.1f deg)"
+      " (GICP 尚未收敛, 收敛后自动覆盖)",
+      corr_x_, corr_y_, corr_yaw_ * 180.0 / M_PI);
+    return true;
+  }
 
   void setEnabled(bool value)
   {
@@ -269,6 +312,11 @@ private:
       publishCorrection(get_clock()->now());
       RCLCPP_INFO(get_logger(), "3D 重定位已停用 (解锁), 输出恒等修正");
     } else {
+      // 锁定: 立刻按 init_* 发布一版临时修正, 不等点云、不等配准周期。
+      //   每次锁定 (enabled 0->1) 都重新发一次, 使位姿回到发车位;
+      //   若此刻先验图尚未加载完, 由 alignOnce 在地图就绪后兜底补发。
+      init_guess_published_ = false;
+      publishInitGuess();
       RCLCPP_INFO(get_logger(), "3D 重定位已启用 (锁定)");
     }
   }
@@ -348,6 +396,15 @@ private:
     const double base_y = init_mode ? init_y_ : corr_y_;
     const double base_z = init_mode ? 0.0 : corr_z_;
     const double base_yaw = init_mode ? init_yaw_ : corr_yaw_;
+
+    // 兜底: 锁定瞬间若先验图尚未就绪(或节点启动时 enabled 已是 true), 在初始化
+    //   阶段的首个配准周期补发一次; 若 setEnabled 时已经发过则直接返回。
+    //   场地实景与先验图存在差异 (如现场无围墙) 时 GICP 可能长期不收敛, 至少让
+    //   下游位姿落在发车位, 而不是里程计原点(地图中心)。可用
+    //   publish_init_guess=false 关闭 (例如不希望未经配准的位姿被下游当真)。
+    if (init_mode) {
+      publishInitGuess();
+    }
 
     Eigen::Matrix4f best_tf = Eigen::Matrix4f::Identity();
     double best_fitness = std::numeric_limits<double>::max();
@@ -500,6 +557,9 @@ private:
   double init_x_{0.0};
   double init_y_{0.0};
   double init_yaw_{0.0};
+  // 初始化时是否先发布临时修正 (init_* 基座), 以及本张先验图是否已发过
+  bool publish_init_guess_{true};
+  bool init_guess_published_{false};
   std::string pose_correction_topic_;
   std::string fitness_topic_;
   std::string map_frame_;
