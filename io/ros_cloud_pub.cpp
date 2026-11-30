@@ -211,6 +211,11 @@ void RosCloudPublisher::publishDynamicObstacleCloud(
     return;
   }
 
+  const CloudPubParams params = this->params();
+  // 冻结的静态基准 (历史累计图障碍) 是否并入 marking:
+  //   true(默认) 保持原行为; false 时只发当帧动态点, 不再每帧重贴静态基准,
+  //   可避免"基准重贴 + 射线打不到障碍背后 -> 阴影格永久残留成红区"。
+  const bool mark_baseline = params.mark_static_baseline;
   const std::vector<std::uint8_t> & baseline = static_baseline;
 
   std::vector<nav::tools::Point> marking_points;
@@ -225,7 +230,8 @@ void RosCloudPublisher::publishDynamicObstacleCloud(
 
   // 把锁定的累计历史图障碍 (冻结的静态基准) 也并入避障点云:
   //   baseline 与该帧点云同为 map 系、同一栅格几何, 直接按格中心取点。
-  if (!baseline.empty()) {
+  //   可由 dynamic_obstacle_mark_static_baseline=false 关闭 (见参数说明)。
+  if (mark_baseline && !baseline.empty()) {
     int width = 0;
     int height = 0;
 

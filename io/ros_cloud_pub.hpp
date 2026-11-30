@@ -29,6 +29,8 @@ struct CloudPubParams
   int self_filtered_max_points{0};       // self_filtered_max_points
   int clear_ring_points{0};              // clear_ring_points
   double clear_ring_radius{0.0};         // clear_ring_radius
+  // 发布避障点云时是否并入"冻结的静态基准障碍" (dynamic_obstacle_mark_static_baseline)
+  bool mark_static_baseline{true};
 };
 
 class RosCloudPublisher

@@ -190,6 +190,11 @@ void RealtimePgmNode::goalPoseCallback(const geometry_msgs::msg::PoseStamped::Sh
 // 兜底: 车静止且未导航时, 每 costmap_auto_clear_period_ 秒整体清一次局部+全局代价
 //   地图, 让残留最多存活一个周期; 行驶中绝不触发, 避免打断 local_costmap 的避障
 //   连续性。参数: costmap_auto_clear_enabled / _period / _move_eps。
+//
+// 可选模式 costmap_auto_clear_while_moving (默认关):
+//   不再看"是否静止/是否导航", 每 period 秒整清一次。整清后下一帧只会重贴
+//   "当前观测点 + 基准格"; 被障碍挡住的阴影格既没有观测、冻结基准里也没有它们,
+//   于是变回空闲(cost 0/透明), 不会残留成长条红区。
 void RealtimePgmNode::costmapAutoClearTick()
 {
   if (!state_.costmap_auto_clear_enabled_ || !nav2_client_) {
@@ -197,6 +202,32 @@ void RealtimePgmNode::costmapAutoClearTick()
   }
 
   const rclcpp::Time now = get_clock()->now();
+
+  // ---- 可选: 行驶中也周期整清 ----
+  //   与下方"静止兜底"是两套独立触发; 打开本开关后下方静止逻辑不再参与。
+  //   清空瞬间代价图会短暂没有致命格, 但底盘运动帧由本节点自行计算
+  //   (不依赖 Nav2 controller 的 cmd_vel), 影响主要在 Nav2 规划与网页显示。
+  if (state_.costmap_auto_clear_while_moving_) {
+    if (auto_clear_moving_last_.nanoseconds() == 0) {
+      auto_clear_moving_last_ = now;   // 首次只记起点, 下个周期才清
+      return;
+    }
+
+    if ((now - auto_clear_moving_last_).seconds() <
+      state_.costmap_auto_clear_period_)
+    {
+      return;
+    }
+
+    nav2_client_->clearCostmaps();
+    auto_clear_moving_last_ = now;
+
+    RCLCPP_INFO_THROTTLE(
+      get_logger(), *get_clock(), 10000,
+      "周期整清代价地图(行驶中模式, %.1f s/次): 清除障碍背后阴影残留红区",
+      state_.costmap_auto_clear_period_);
+    return;
+  }
 
   bool navigating = false;
   bool odom_ok = false;

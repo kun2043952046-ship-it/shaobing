@@ -148,6 +148,9 @@ private:
   double auto_clear_last_y_{0.0};
   bool auto_clear_pose_valid_{false};
   rclcpp::Time auto_clear_idle_since_{0, 0, RCL_ROS_TIME};  // 开始静止的时刻
+  // 行驶中整清模式 (costmap_auto_clear_while_moving) 的上次清理时刻。
+  //   与上面的"静止计时"完全独立: 该模式不看是否静止/导航, 只看周期。
+  rclcpp::Time auto_clear_moving_last_{0, 0, RCL_ROS_TIME};
   // socket fd / 限频时间点 / 发送计数由 io/CanBus 持有 (见 can_bus_)
   rclcpp::node_interfaces::OnSetParametersCallbackHandle::SharedPtr parameter_callback_handle_;
   // ---------- io 层对象 (唯一接触 ROS 话题/服务/socket/文件的地方) ----------

@@ -153,6 +153,11 @@ RealtimePgmNode::RealtimePgmNode(const rclcpp::NodeOptions & options)
     state_.dynamic_obstacle_image_topic_ =
       declare_parameter<std::string>(
         "dynamic_obstacle_image_topic", "/realtime_pgm/image_dynamic");
+    // 锁定后发布避障点云时是否并入"冻结的静态基准障碍" (默认 true = 现状)。
+    //   置 false 则只标记当帧动态点: 可用来验证/消除"基准重贴 -> 障碍背后
+    //   阴影清不掉 -> 长条红区"这条路径 (代价: Nav2 不再每帧重贴冻结障碍)。
+    state_.dynamic_obstacle_mark_static_baseline_ =
+      declare_parameter<bool>("dynamic_obstacle_mark_static_baseline", true);
 
     // ---- 锁定历史图后的位姿校正 (map->odom) ----
     // 锁定后以冻结历史图为基准做二维配准, 输出 map->odom 修正量并发布
@@ -251,6 +256,11 @@ RealtimePgmNode::RealtimePgmNode(const rclcpp::NodeOptions & options)
       declare_parameter<double>("costmap_auto_clear_period", 3.0);
     state_.costmap_auto_clear_move_eps_ =
       declare_parameter<double>("costmap_auto_clear_move_eps", 0.03);
+    // 行驶中也按周期整清 (默认关 = 保持原有"仅静止才清"的行为)。
+    //   打开后不再要求静止/未导航, 每 costmap_auto_clear_period_ 秒清一次,
+    //   整清后障碍背后被遮挡的阴影格不会被重贴 -> 变回空闲, 不再残留红区。
+    state_.costmap_auto_clear_while_moving_ =
+      declare_parameter<bool>("costmap_auto_clear_while_moving", false);
 
     parameter_callback_handle_ =
       add_on_set_parameters_callback(
@@ -758,6 +768,8 @@ RealtimePgmNode::RealtimePgmNode(const rclcpp::NodeOptions & options)
     cloud_params.self_filtered_max_points = state_.self_filtered_max_points_;
     cloud_params.clear_ring_points = state_.clear_ring_points_;
     cloud_params.clear_ring_radius = state_.clear_ring_radius_;
+    cloud_params.mark_static_baseline =
+      state_.dynamic_obstacle_mark_static_baseline_;
 
     cloud_pub_ = std::make_unique<nav::io::RosCloudPublisher>(
       get_clock(),
@@ -962,6 +974,8 @@ void RealtimePgmNode::refreshPublisherParams()
     cloud_params.self_filtered_max_points = state_.self_filtered_max_points_;
     cloud_params.clear_ring_points = state_.clear_ring_points_;
     cloud_params.clear_ring_radius = state_.clear_ring_radius_;
+    cloud_params.mark_static_baseline =
+      state_.dynamic_obstacle_mark_static_baseline_;
     cloud_pub_->setParams(cloud_params);
   }
 

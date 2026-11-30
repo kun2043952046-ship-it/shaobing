@@ -125,6 +125,13 @@ rcl_interfaces::msg::SetParametersResult RealtimePgmNode::parameterCallback(
           RCLCPP_INFO(
             get_logger(), "代价图自动清理的静止判定阈值: %.3f m",
             state_.costmap_auto_clear_move_eps_);
+        } else if (name == "costmap_auto_clear_while_moving") {
+          // 行驶中也周期整清: 整清后被遮挡的阴影格不会被重贴 -> 不残留红区。
+          //   关闭时回到原行为 (仅车静止且未导航时才清)。
+          state_.costmap_auto_clear_while_moving_ = parameter.as_bool();
+          RCLCPP_INFO(
+            get_logger(), "代价图行驶中周期整清: %s",
+            state_.costmap_auto_clear_while_moving_ ? "开" : "关");
         } else if (name == "cancel_web_goal") {
           // 网页"取消导航选点"/"取消导航": 除取消 Nav2 目标外, 必须同时清掉本节点
           //   记住的目标点与全局/局部路径。否则 Nav2 目标取消了, 但 startMotion 的
@@ -305,6 +312,13 @@ rcl_interfaces::msg::SetParametersResult RealtimePgmNode::parameterCallback(
                 "已解除历史累计图锁定: 恢复正常累积, 绿色动态障碍层将清空");
             }
           }
+        } else if (name == "dynamic_obstacle_mark_static_baseline") {
+          // 锁定后是否把冻结的静态基准一并 marking 进 Nav2:
+          //   关掉可验证/规避"基准重贴 -> 障碍背后阴影残留红区"这条路径。
+          state_.dynamic_obstacle_mark_static_baseline_ = parameter.as_bool();
+          RCLCPP_INFO(
+            get_logger(), "动态障碍点云并入静态基准: %s",
+            state_.dynamic_obstacle_mark_static_baseline_ ? "开" : "关");
         } else if (name == "pose_correction_max_delta_m") {
           // 时序滤波参数: 直接更新成员 (不参与 Config 结构体)
           state_.pose_correction_max_delta_m_ = parameter.as_double();
@@ -772,6 +786,8 @@ rcl_interfaces::msg::SetParametersResult RealtimePgmNode::parameterCallback(
       cloud_params.self_filtered_max_points = state_.self_filtered_max_points_;
       cloud_params.clear_ring_points = state_.clear_ring_points_;
       cloud_params.clear_ring_radius = state_.clear_ring_radius_;
+      cloud_params.mark_static_baseline =
+        state_.dynamic_obstacle_mark_static_baseline_;
       cloud_pub_->setParams(cloud_params);
     }
 

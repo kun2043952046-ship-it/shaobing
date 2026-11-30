@@ -124,6 +124,11 @@ struct State
   // 本帧绿色层点云 (= 自过滤整帧 − 基准占据格), 供渲染线程发布绿色栅格图
   std::vector<Point> latest_dynamic_obstacles_;
   std::atomic<bool> dynamic_obstacle_enabled_{false};
+  // 锁定后发布避障点云时, 是否把"冻结的静态基准障碍"一并并入 marking:
+  //   true(默认) = 现状: 历史累计图里的静态障碍每帧重贴到 Nav2, 保证不撞冻结障碍;
+  //   false      = 只标记当帧动态点。用于验证/规避"基准重贴导致障碍背后阴影
+  //                残留成长条红区"这一路径 (见 publishDynamicObstacleCloud)。
+  bool dynamic_obstacle_mark_static_baseline_{true};
   std::string pose_correction_topic_{"/pose_correction"};
   double pose_correction_global_period_sec_{1.0};
   double pose_correction_global_range_m_{15.0};
@@ -181,6 +186,13 @@ struct State
   bool costmap_auto_clear_enabled_{true};
   double costmap_auto_clear_period_{3.0};   // 静止持续多久后清一次 (s)
   double costmap_auto_clear_move_eps_{0.03};  // 判定"静止"的位移阈值 (m)
+  // 行驶中也按 costmap_auto_clear_period_ 周期整清 (默认关, 保持原有"仅静止才清"):
+  //   true 时不再看"是否静止/是否导航", 每 period 秒清一次局部+全局代价图。
+  //   整清后下一帧只会重贴"当前观测点 + 基准格", 被遮挡的阴影格没有观测、
+  //   基准里也没有它们 -> 变回空闲(cost 0/透明), 不再残留成长条红区。
+  //   注意: 清空瞬间代价图会短暂没有致命格 (底盘运动帧由本节点自行计算,
+  //   不依赖 Nav2 controller 的 cmd_vel), 主要影响 Nav2 规划与网页显示。
+  bool costmap_auto_clear_while_moving_{false};
   // 服务客户端由 io/Nav2ServiceClient 持有 (见 nav2_client_)
   // ---------- 导航运动控制 (Nav2 全局路径 -> 8 字节运动帧) ----------
   // 运动帧话题: uint8[8], 对应接收方 0xFF 报文 Data[0..7]:
