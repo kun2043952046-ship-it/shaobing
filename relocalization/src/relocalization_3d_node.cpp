@@ -5,6 +5,10 @@
 //   配准: 当前帧 /cloud_registered (FAST-LIO odom 系) 对先验全图做 GICP,
 //     直接得到 T_map_odom (与 2D 节点的 /pose_correction 语义一致:
 //     p_map = R * p_odom + t)。降频运行 (rate_hz, 网页可热调)。
+//   预裁剪: 每个猜测 (含 8 个 yaw 假设) 先把源点变换到 map 系, 只保留落在
+//     先验图包围盒(+边距)内的点再参与 GICP。fitness 用的是 PCL
+//     getFitnessScore() —— 对所有源点求均方最近邻距离、不截断, 图外/远处
+//     点会把均值拉爆 (几十 m^2), 导致正确解也被门限误杀。
 //   输出 (混合式): /pose_correction (PoseStamped, 与 2D 版格式一致,
 //     网页/下游零改动) + map->odom TF + /relocalization_3d/fitness
 //     (Float64, 置信度参考, 每次尝试都发)。
@@ -68,6 +72,19 @@ public:
     source_voxel_ = declare_parameter<double>("source_voxel", 0.2);
     target_voxel_ = declare_parameter<double>("target_voxel", 0.2);
     source_max_points_ = declare_parameter<int>("source_max_points", 8000);
+    // ---- 源点云按先验图范围预裁剪 ----
+    //   猜测位姿把源点投到 map 系, 只保留落在先验图包围盒(+边距)内的点。
+    //   理由: fitness 口径是"全部源点均方最近邻距离"(PCL getFitnessScore 无
+    //   截断), 图外点 (5~20 m, 平方 25~400) 会主导均值 -> 必然超门限被拒。
+    //   对每个 yaw 假设分别裁剪 (各猜测对应的可视区域不同)。
+    source_crop_enable_ = declare_parameter<bool>("source_crop_enable", true);
+    source_crop_xy_margin_ = declare_parameter<double>(
+      "source_crop_xy_margin", 0.5);
+    source_crop_z_margin_ = declare_parameter<double>(
+      "source_crop_z_margin", 0.3);
+    // 裁剪后点数下限: 低于此值视为猜测落在图外, 该假设直接跳过
+    source_crop_min_points_ = declare_parameter<int>(
+      "source_crop_min_points", 200);
     // ---- GICP ----
     gicp_max_corr_dist_ = declare_parameter<double>(
       "gicp_max_corr_dist", 2.0);
@@ -145,6 +162,15 @@ public:
             if (publish_init_guess_) {
               init_guess_published_ = false;
             }
+          } else if (p.get_name() == "source_crop_enable") {
+            source_crop_enable_ = p.as_bool();
+          } else if (p.get_name() == "source_crop_xy_margin") {
+            source_crop_xy_margin_ = std::max(0.0, p.as_double());
+          } else if (p.get_name() == "source_crop_z_margin") {
+            source_crop_z_margin_ = std::max(0.0, p.as_double());
+          } else if (p.get_name() == "source_crop_min_points") {
+            source_crop_min_points_ = std::max(1, static_cast<int>(
+              p.as_int()));
           }
         }
         return result;
@@ -252,16 +278,33 @@ private:
       return false;
     }
 
+    // 先验图包围盒 (map 系): 源点云预裁剪的范围来源
+    Eigen::Vector3f map_lo = Eigen::Vector3f::Constant(
+      std::numeric_limits<float>::max());
+    Eigen::Vector3f map_hi = Eigen::Vector3f::Constant(
+      -std::numeric_limits<float>::max());
+    for (const auto & p : target->points) {
+      map_lo = map_lo.cwiseMin(Eigen::Vector3f(p.x, p.y, p.z));
+      map_hi = map_hi.cwiseMax(Eigen::Vector3f(p.x, p.y, p.z));
+    }
+
     {
       std::lock_guard<std::mutex> lock(map_mutex_);
       target_cloud_ = target;
       map_ready_ = true;
       need_init_ = true;   // 新地图 -> 下次配准走多 yaw 初始化
       init_guess_published_ = false;   // 新地图允许重新发布一次临时修正
+      map_min_ = map_lo;
+      map_max_ = map_hi;
+      map_bbox_valid_ = target->size() > 0;
     }
     RCLCPP_INFO(
-      get_logger(), "先验地图已加载: %zu 点(原始) -> %zu 点(体素 %.2f m)",
-      merged->size(), target->size(), target_voxel_);
+      get_logger(),
+      "先验地图已加载: %zu 点(原始) -> %zu 点(体素 %.2f m), "
+      "包围盒 x[%.2f,%.2f] y[%.2f,%.2f] z[%.2f,%.2f]",
+      merged->size(), target->size(), target_voxel_,
+      map_lo.x(), map_hi.x(), map_lo.y(), map_hi.y(),
+      map_lo.z(), map_hi.z());
     return true;
   }
 
@@ -409,25 +452,47 @@ private:
     Eigen::Matrix4f best_tf = Eigen::Matrix4f::Identity();
     double best_fitness = std::numeric_limits<double>::max();
     bool converged = false;
+    size_t used_points = 0;        // 最近一次参与配准的源点数 (日志用)
+    size_t crop_skipped = 0;       // 裁剪后点数不足而被跳过的假设数
     for (const double dyaw : yaw_guesses) {
       Eigen::Matrix4f guess = makeTf(base_x, base_y, base_z, base_yaw + dyaw);
+      // 源点云预裁剪: 用本次猜测把源点投到 map 系, 只保留落在先验图包围盒
+      //   (+边距)内且仍以 odom 系原始坐标保存的点 —— fitness 是全点均方
+      //   最近邻距离, 图外点会主导均值 (见 fitness 计算处的说明)。
+      CloudT::Ptr source_in = filtered;
+      if (source_crop_enable_) {
+        source_in = cropSourceToMapExtent(filtered, guess);
+        if (static_cast<int>(source_in->size()) < source_crop_min_points_) {
+          ++crop_skipped;
+          continue;
+        }
+      }
       CloudT aligned;
       pcl::GeneralizedIterativeClosestPoint<PointT, PointT> gicp;
       gicp.setMaximumIterations(gicp_max_iter_);
       gicp.setMaxCorrespondenceDistance(gicp_max_corr_dist_);
       gicp.setTransformationEpsilon(1e-4);
-      gicp.setInputSource(filtered);
+      gicp.setInputSource(source_in);
       {
         std::lock_guard<std::mutex> lock(map_mutex_);
         gicp.setInputTarget(target_cloud_);
       }
       gicp.align(aligned, guess);
       const double fitness = gicp.getFitnessScore();
+      used_points = source_in->size();   // 日志: 最近一次尝试的源点数
       if (gicp.hasConverged() && fitness < best_fitness) {
         best_fitness = fitness;
         best_tf = gicp.getFinalTransformation();
         converged = true;
       }
+    }
+
+    if (source_crop_enable_ && crop_skipped == yaw_guesses.size()) {
+      RCLCPP_WARN_THROTTLE(
+        get_logger(), *get_clock(), 3000,
+        "源点云预裁剪后点数不足 (%d 点下限): 所有猜测均落在先验图范围外, "
+        "本次不配准 —— 检查 init_x/init_y 或地图范围",
+        source_crop_min_points_);
     }
 
     // 置信度话题: 每次尝试都发 (未收敛发 -1), 网页可据此时实观察
@@ -438,9 +503,9 @@ private:
     if (!converged || best_fitness > gicp_fitness_max_) {
       RCLCPP_WARN_THROTTLE(
         get_logger(), *get_clock(), 3000,
-        "GICP 配准被拒绝: %s fitness=%.3f (门限 %.3f)",
+        "GICP 配准被拒绝: %s fitness=%.3f (门限 %.3f, 裁剪后 %zu 点)",
         converged ? "fitness 超门限," : "未收敛,", best_fitness,
-        gicp_fitness_max_);
+        gicp_fitness_max_, used_points);
       return;
     }
 
@@ -478,8 +543,9 @@ private:
     publishCorrection(get_clock()->now());
     RCLCPP_INFO_THROTTLE(
       get_logger(), *get_clock(), 3000,
-      "3D 配准成功: fitness=%.3f, map->odom=(%.2f, %.2f, %.1f deg)%s",
-      best_fitness, corr_x_, corr_y_, corr_yaw_ * 180.0 / M_PI,
+      "3D 配准成功: fitness=%.3f (裁剪后 %zu 点), "
+      "map->odom=(%.2f, %.2f, %.1f deg)%s",
+      best_fitness, used_points, corr_x_, corr_y_, corr_yaw_ * 180.0 / M_PI,
       init_mode ? " [初始化]" : "");
   }
 
@@ -511,6 +577,52 @@ private:
   }
 
   // ---------------- 小工具 ----------------
+
+  // 按先验图包围盒(+边距)裁剪源点云:
+  //   用猜测位姿把源点 (odom 系) 变换到 map 系, 落在包围盒内的点保留其
+  //   odom 系原始坐标 (GICP 用的 guess 不变)。容差: xy / z 各自边距参数。
+  //   fitness 是"全部源点均方最近邻距离"(PCL getFitnessScore 无截断), 图外
+  //   点 (5~20 m) 平方后几十~几百 m^2, 会把均值拉爆并误杀正确解, 故先裁。
+  CloudT::Ptr cropSourceToMapExtent(
+    const CloudT::Ptr & src, const Eigen::Matrix4f & guess)
+  {
+    CloudT::Ptr out(new CloudT);
+    if (!src) {
+      return out;
+    }
+    Eigen::Vector3f lo, hi;
+    {
+      std::lock_guard<std::mutex> lock(map_mutex_);
+      if (!map_bbox_valid_) {
+        return src;   // 包围盒未就绪: 不裁剪
+      }
+      const float mxy = static_cast<float>(source_crop_xy_margin_);
+      const float mz = static_cast<float>(source_crop_z_margin_);
+      lo = map_min_ - Eigen::Vector3f(mxy, mxy, mz);
+      hi = map_max_ + Eigen::Vector3f(mxy, mxy, mz);
+    }
+    // guess 只含 yaw + 平移 (见 makeTf), 直接展开旋转, 避免逐点构造矩阵
+    const float c = guess(0, 0), s = guess(1, 0);
+    const float tx = guess(0, 3), ty = guess(1, 3), tz = guess(2, 3);
+    out->reserve(src->size());
+    for (const auto & p : src->points) {
+      if (!std::isfinite(p.x) || !std::isfinite(p.y) || !std::isfinite(p.z)) {
+        continue;
+      }
+      const float mx = c * p.x - s * p.y + tx;
+      const float my = s * p.x + c * p.y + ty;
+      const float mz = p.z + tz;
+      if (mx < lo.x() || mx > hi.x() || my < lo.y() || my > hi.y() ||
+        mz < lo.z() || mz > hi.z())
+      {
+        continue;
+      }
+      out->push_back(p);
+    }
+    out->width = static_cast<uint32_t>(out->points.size());
+    out->height = 1;
+    return out;
+  }
 
   static Eigen::Matrix4f makeTf(double x, double y, double z, double yaw)
   {
@@ -548,6 +660,11 @@ private:
   double source_voxel_{0.2};
   double target_voxel_{0.2};
   int source_max_points_{8000};
+  // 源点云按先验图范围预裁剪
+  bool source_crop_enable_{true};
+  double source_crop_xy_margin_{0.5};
+  double source_crop_z_margin_{0.3};
+  int source_crop_min_points_{200};
   double gicp_max_corr_dist_{2.0};
   int gicp_max_iter_{50};
   double gicp_fitness_max_{1.0};
@@ -571,6 +688,10 @@ private:
   CloudT::Ptr latest_cloud_;
   std::mutex map_mutex_;
   CloudT::Ptr target_cloud_;
+  // 先验图包围盒 (map 系), 源点云预裁剪的范围来源
+  Eigen::Vector3f map_min_{Eigen::Vector3f::Zero()};
+  Eigen::Vector3f map_max_{Eigen::Vector3f::Zero()};
+  bool map_bbox_valid_{false};
   bool map_ready_{false};
   bool need_init_{true};
   std::optional<std::filesystem::file_time_type> known_mtime_;

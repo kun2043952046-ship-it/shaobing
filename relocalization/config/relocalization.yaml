@@ -100,6 +100,14 @@ relocalization_3d:
         source_voxel: 0.2
         target_voxel: 0.2
         source_max_points: 8000
+        # 源点云按先验图范围预裁剪: 用猜测位姿把源点投到 map 系, 只保留落在
+        #   先验图包围盒(+边距)内的点。fitness 口径是"全部源点均方最近邻距离"
+        #   (PCL getFitnessScore 不截断), 图外 5~20 m 的点会把均值拉爆 ->
+        #   不裁剪时正确解也会超 gicp_fitness_max 被拒。
+        source_crop_enable: true
+        source_crop_xy_margin: 0.5
+        source_crop_z_margin: 0.3
+        source_crop_min_points: 200
         gicp_max_corr_dist: 2.0
         gicp_max_iter: 50
         # 接受门限: fitness (均方对应距离, m) 超此值即拒绝本次结果
