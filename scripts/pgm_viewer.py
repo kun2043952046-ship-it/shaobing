@@ -175,7 +175,7 @@ padding:1px 4px;width:92px;font:12px monospace}</style>
   <div id="pose" style="color:#fa6">pose: waiting odometry ...</div>
   <div id="fit3d" style="color:#888;font-size:13px">3D fitness: 未运行</div>
 </div>
-<div id="plan" style="color:#8cf;font-size:13px">Nav2 导航: 单击地图发送目标点, 右键地图或按钮取消 (需 with_nav2:=true 启动 Nav2 与 nav2_bridge)</div>
+<div id="plan" style="color:#8cf;font-size:13px">Nav2 导航: 单击地图发送目标点, 右键地图或按钮取消; 多目标点: 点“多目标点”后依次单击地图再“开始巡航” (需 with_nav2:=true 启动 Nav2 与 nav2_bridge)</div>
 <div style="display:flex;flex-wrap:wrap;gap:18px;align-items:flex-start;margin:10px 0">
   <div>
     <div id="wrap" style="position:relative;display:inline-block">
@@ -194,6 +194,12 @@ padding:1px 4px;width:92px;font:12px monospace}</style>
       <button id="chasebtn" style="background:#333;color:#7fe0ff;border:1px solid #2f6f8f;border-radius:6px;padding:4px 10px;cursor:pointer">选择追击目标</button>
       <button id="navcancel" style="background:#333;color:#ddd;border:1px solid #555;border-radius:6px;padding:4px 10px;cursor:pointer">取消导航</button>
       <button id="navclearpick" style="background:#333;color:#ddd;border:1px solid #555;border-radius:6px;padding:4px 10px;cursor:pointer">取消导航选点</button>
+      <button id="wpbtn" style="background:#333;color:#ffb86b;border:1px solid #8f6a2f;border-radius:6px;padding:4px 10px;cursor:pointer">多目标点</button>
+      <button id="wpstart" style="background:#333;color:#ffd27f;border:1px solid #8f7a2f;border-radius:6px;padding:4px 10px;cursor:pointer">开始巡航</button>
+      <button id="wpstop" style="background:#333;color:#fdd;border:1px solid #8f2f2f;border-radius:6px;padding:4px 10px;cursor:pointer">停止巡航</button>
+      <button id="wpclear" style="background:#333;color:#ddd;border:1px solid #555;border-radius:6px;padding:4px 10px;cursor:pointer">清空目标点</button>
+      <span style="font-size:12px;color:#aaa;margin-left:8px">每点停留
+        <input id="n_wpdwell" class="numin" type="number" min="0" max="60" step="0.5" value="0"> s</span>
       <button id="startmove" style="background:#1d5c2a;color:#dfd;border:1px solid #2f8f45;border-radius:6px;padding:4px 10px;cursor:pointer">开始运动</button>
       <button id="stopmove" style="background:#5c1d1d;color:#fdd;border:1px solid #8f2f2f;border-radius:6px;padding:4px 10px;cursor:pointer">停止运动</button>
       <label style="font-size:12px;color:#aaa;margin-left:8px"><input type="checkbox" id="cb_gcm" checked> 全局代价地图</label>
@@ -202,18 +208,21 @@ padding:1px 4px;width:92px;font:12px monospace}</style>
       <label style="font-size:12px;color:#7fd;margin-left:6px"><input type="checkbox" id="cb_lk" checked> 前视点及向量</label>
       <label style="font-size:12px;color:#fc8;margin-left:6px"><input type="checkbox" id="cb_cs" checked> 车体系坐标系</label>
       <label style="font-size:12px;color:#7f7;margin-left:6px"><input type="checkbox" id="cb_sf" checked> 车体自过滤框</label>
-      <span style="font-size:12px;color:#777;margin-left:8px">红=致命 紫=内切 蓝绿→黄红=膨胀代价 绿块=动态障碍 | 绿线=全局路径 黄线=局部路径 红点=目标 绿框=车体自过滤</span>
+      <span style="font-size:12px;color:#777;margin-left:8px">红=致命 紫=内切 蓝绿→黄红=膨胀代价 绿块=动态障碍 | 绿线=全局路径 黄线=局部路径 红点=目标 橙点=多目标点(编号) 绿框=车体自过滤</span>
     </div>
     <div id="dynstat" style="font-size:12px;color:#8c8;margin-top:4px">动态障碍: 未锁定（点击“锁定历史累计图”后，新出现的障碍将以绿色标记，且不计入历史地图）</div>
     <div id="holdstat" style="font-size:12px;color:#ffd27f;margin-top:4px">占点: 未启用（点击“选择占点位置”，再点历史累计图上的目标位置即可开始占点）</div>
     <div id="chasestat" style="font-size:12px;color:#7fe0ff;margin-top:4px">追击: 未启用（先“锁定历史累计图”, 再点“选择追击目标”并点选地图上的目标物体）</div>
     <div id="motionstat" style="font-size:12px;color:#888;margin-top:4px">运动: 未开始（路径规划完成后点“开始运动”）</div>
     <div id="remainstat" style="font-size:12px;color:#8ff;margin-top:2px">剩余距离: --（未在跟随）</div>
+    <div id="wpstat" style="font-size:12px;color:#ffb86b;margin-top:2px">多目标点: 未启用（点“多目标点”后单击地图依次添加目标点, 再点“开始巡航”按顺序导航）</div>
+    <div id="wplist" style="font-size:12px;color:#ddd;margin-top:4px;display:flex;flex-wrap:wrap;gap:6px;max-width:720px"></div>
     <div id="histstat" style="font-size:12px;color:#c96;margin-top:12px">最终地图: 等待 /realtime_pgm/image_history 数据 ...</div>
-    <div id="wraph" style="position:relative;display:inline-block;margin-top:4px;display:none">
-      <img id="imgh" style="max-width:100%;image-rendering:pixelated;display:block">
-      <div style="position:absolute;left:4px;top:4px;font-size:11px;color:#9f9;background:rgba(0,0,0,0.45);padding:1px 6px;border-radius:4px">实时单帧地图（仅预览，不参与规划）</div>
-    </div>
+  </div>
+  <!-- 实时单帧地图: 独立一列, 位于主地图(含代价地图叠加)右侧、点云侧视图左侧 -->
+  <div id="wraph" style="position:relative;width:400px;max-width:100%;flex:0 0 auto;display:none">
+    <img id="imgh" style="width:100%;max-width:100%;image-rendering:pixelated;display:block">
+    <div style="position:absolute;left:4px;top:4px;font-size:11px;color:#9f9;background:rgba(0,0,0,0.45);padding:1px 6px;border-radius:4px">实时单帧地图（仅预览，不参与规划）</div>
   </div>
   <div style="display:flex;flex-direction:column;gap:6px">
     <div style="font-size:13px;color:#aaa">点云侧视图: 滚轮缩放 / 拖动平移 / 拖动绿虚线改 zmin·zmax / 双击复位 <b id="pcinfo" style="color:#8c8"></b></div>
@@ -369,6 +378,8 @@ var ov=document.getElementById('ov');
 var ctx=ov.getContext('2d');
 var lastPose=null;
 var navData=null;    /* /nav 轮询结果: {status, goal, plan, local_plan, meta} */
+var wpPickMode=false;/* 多目标点模式: 开启后单击地图只入队, 不直接发导航目标 */
+var wpState=null;    /* /waypoints 轮询结果: {items:[{x,y}], running, index, dwell, status} */
 var lkData=null;     /* /lookahead 轮询结果: 开始运动后的前视点/速度矢量 */
 var gcmImg=null,lcmImg=null;  /* 代价地图 RGBA PNG (后端已对齐底图, 直接铺满) */
 var dynImg=null;              /* 动态障碍绿色 RGBA PNG (锁定历史累计图后才有) */
@@ -392,6 +403,20 @@ function drawMark(p,meta,color,fill){
   ctx.beginPath();ctx.arc(q.c,q.r,Math.max(4,ov.width/90),0,Math.PI*2);
   if(fill){ctx.fillStyle=color;ctx.fill()}
   ctx.strokeStyle=color;ctx.lineWidth=2;ctx.stroke()}
+/* 多目标点: 按队列顺序画编号点 + 虚线连接; 正在执行的点高亮为实心黄点 */
+function drawWaypoints(meta){
+  if(!wpState||!wpState.items||!wpState.items.length)return;
+  var pts=wpState.items;
+  if(pts.length>1){
+    ctx.save();ctx.setLineDash([6,5]);
+    drawPath(pts,meta,'rgba(255,168,80,0.85)',Math.max(2,ov.width/260));
+    ctx.restore()}
+  for(var i=0;i<pts.length;i++){
+    var cur=!!wpState.running&&i===wpState.index;
+    var color=cur?'#ffd400':(i<wpState.index?'#8f8f8f':'#ffa850');
+    var q=w2c(pts[i],meta);
+    drawMark(pts[i],meta,color,cur);
+    drawText(String(i+1),{c:q.c,r:q.r},color)}}
 /* 带箭头头的有向线段: 从 canvas 点 a 指向 b */
 function drawVec(a,b,color,widthPx){
   var dx=b.c-a.c,dy=b.r-a.r,len=Math.hypot(dx,dy);
@@ -485,6 +510,7 @@ function drawOverlay(){
       ctx.restore()}
     if(navData&&navData.goal)
       drawMark(navData.goal,meta,'#ff5544',true)
+    drawWaypoints(meta)
     drawHoldOverlay(meta)
     drawChaseOverlay(meta)
     drawFollowOverlay(meta)}
@@ -871,6 +897,8 @@ document.getElementById('wrap').addEventListener('click',function(e){
   if(holdPickMode){sendHold(true,col,row);return}
   /* 追击选点态: 本次点击用于设定追击目标 (不发给 Nav2) */
   if(chasePickMode){sendChase(true,col,row);return}
+  /* 多目标点模式: 本次点击只追加到航点队列 (点“开始巡航”后按序串行导航) */
+  if(wpPickMode){addWaypoint(col,row);return}
   setPlanMsg('正在发送导航目标到 Nav2 ...','#8cf');
   fetch('/goal?c='+col+'&r='+row).then(function(resp){return resp.json()})
    .then(function(j){
@@ -900,6 +928,92 @@ document.getElementById('navclearpick').onclick=function(){
       j.ok?'#fa6':'#888');
     drawOverlay();pollNav()}).catch(function(){
     setPlanMsg('取消请求失败','#f66')})};
+/* ---------- 多目标点 (航点巡航): 依次添加 -> 开始巡航串行导航 ---------- */
+function setWpBtn(){
+  var b=document.getElementById('wpbtn');
+  if(!b)return;
+  if(wpPickMode){b.textContent='多目标点选点中…';b.style.background='#5c4a1d'}
+  else{b.textContent='多目标点';b.style.background='#333'}}
+document.getElementById('wpbtn').onclick=function(){
+  wpPickMode=!wpPickMode;setWpBtn();refreshWpStat();
+  setPlanMsg(wpPickMode?
+    '多目标点模式: 单击地图依次添加目标点 (再次点此按钮退出)':
+    '已退出多目标点模式, 单击地图恢复为单点导航','#ffb86b')};
+function wpDwellVal(){
+  var el=document.getElementById('n_wpdwell');
+  var v=el?parseFloat(el.value):0;
+  if(!isFinite(v))v=0;
+  return Math.min(60,Math.max(0,v))}
+function addWaypoint(col,row){
+  fetch('/waypoints_add?c='+col+'&r='+row).then(function(r){return r.json()})
+   .then(function(j){
+    if(!j.ok){setPlanMsg('添加目标点失败: '+(j.msg||'未知错误'),'#f66');return}
+    wpState=j;refreshWpStat();renderWpList();drawOverlay();
+    var k=j.index_added,p=j.items[k];
+    setPlanMsg('已添加第 '+(k+1)+' 个目标点 ('+p.x.toFixed(2)+', '+
+      p.y.toFixed(2)+') m; 共 '+j.items.length+' 点','#ffb86b')})
+   .catch(function(){setPlanMsg('添加目标点请求失败','#f66')})}
+function startCruise(){
+  setPlanMsg('正在开始多目标点巡航 ...','#8cf');
+  fetch('/cruise?on=1&dwell='+wpDwellVal().toFixed(2))
+   .then(function(r){return r.json()}).then(function(j){
+     if(j.ok)setPlanMsg('巡航已开始: 共 '+(j.items?j.items.length:0)+
+       ' 个目标点, 每点停留 '+(j.dwell||0).toFixed(1)+' s','#5f5');
+     else setPlanMsg('无法开始巡航: '+(j.msg||j.status||'未知错误'),'#f66');
+     wpState=j;refreshWpStat();renderWpList();drawOverlay()})
+   .catch(function(){setPlanMsg('开始巡航请求失败','#f66')})}
+function stopCruise(){
+  setPlanMsg('正在停止多目标点巡航 ...','#8cf');
+  fetch('/cruise?on=0').then(function(r){return r.json()}).then(function(j){
+    wpState=j;refreshWpStat();renderWpList();drawOverlay();
+    setPlanMsg(j.msg||'已停止巡航','#fa6')})
+   .catch(function(){setPlanMsg('停止巡航请求失败','#f66')})}
+document.getElementById('wpstart').onclick=startCruise;
+document.getElementById('wpstop').onclick=stopCruise;
+document.getElementById('wpclear').onclick=function(){
+  fetch('/waypoints_clear').then(function(r){return r.json()}).then(function(j){
+    wpState=j;wpPickMode=false;setWpBtn();
+    refreshWpStat();renderWpList();drawOverlay();
+    setPlanMsg('已清空全部目标点','#fa6')}).catch(function(){})};
+function wpDelete(i){
+  fetch('/waypoints_del?i='+i).then(function(r){return r.json()}).then(function(j){
+    if(!j.ok){setPlanMsg('删除失败: '+(j.msg||'未知错误'),'#f66');return}
+    wpState=j;refreshWpStat();renderWpList();drawOverlay()}).catch(function(){})}
+function refreshWpStat(){
+  var el=document.getElementById('wpstat');
+  if(!el)return;
+  var s=wpState||{},items=s.items||[];
+  var txt='多目标点: ';
+  if(!items.length){
+    el.textContent=txt+(wpPickMode?
+      '选点中 —— 单击地图依次添加目标点 (当前 0 点)':
+      '未启用（点“多目标点”后单击地图依次添加目标点, 再点“开始巡航”按顺序导航）');
+    el.style.color='#ffb86b';return}
+  txt+='共 '+items.length+' 点';
+  if(s.running)txt+='  |  巡航中: 第 '+
+    Math.min(s.index+1,items.length)+'/'+items.length+' 点';
+  else if(s.status&&s.status!=='idle')txt+='  |  '+s.status;
+  txt+='  |  每点停留 '+(s.dwell||0).toFixed(1)+' s';
+  el.textContent=txt;
+  el.style.color=s.running?'#5f5':'#ffb86b'}
+var wpListHtml='';
+function renderWpList(){
+  var box=document.getElementById('wplist');
+  if(!box)return;
+  var s=wpState||{},items=s.items||[],html='';
+  for(var i=0;i<items.length;i++){
+    var cur=!!s.running&&i===s.index;
+    html+='<span style="border:1px solid '+(cur?'#ffd400':'#555')+
+      ';border-radius:6px;padding:1px 6px;background:'+
+      (cur?'#4a3d1d':'#2a2a2a')+'">'+(i+1)+'. ('+items[i].x.toFixed(2)+', '+
+      items[i].y.toFixed(2)+')  <a href="#" onclick="wpDelete('+i+
+      ');return false" style="color:#f88;text-decoration:none">✕</a></span>'}
+  if(html===wpListHtml)return;
+  wpListHtml=html;box.innerHTML=html}
+function pollWaypoints(){
+  fetch('/waypoints').then(function(r){return r.json()}).then(function(j){
+    wpState=j;refreshWpStat();renderWpList();drawOverlay()}).catch(function(){})}
+setInterval(pollWaypoints,500);pollWaypoints();
 /* ---------- 开始/停止运动: 由 C++ 节点按 Nav2 全局路径下发运动帧 ---------- */
 function motionCmd(action){
   var el=document.getElementById('motionstat');
@@ -1129,7 +1243,7 @@ img.onerror=function(){
       +'请重新编译并重启 C++ 节点: colcon build --packages-select '
       +'real_navigation 后重新 ros2 launch, 再刷新本页';
     histstat.style.color='#f66'}};
-imgh.onload=function(){document.getElementById('wraph').style.display='inline-block'};
+imgh.onload=function(){document.getElementById('wraph').style.display='block'};
 /* 地图刷新轮询: 保守提速到 250 ms (与 C++ render_period_ms=150 配合,
    视觉上更跟手; 后端是全量重投, 该周期已比渲染周期略慢, 避免空转拉取) */
 setInterval(function(){
@@ -1592,6 +1706,21 @@ class PgmViewer(Node):
         self.astar_path = None   # /astar_plan 自建 A* 兜底路径 [{x, y}, ...]
         self.goal_handle = None  # NavigateToPose goal handle (用于取消)
 
+        # ---------- 多目标点 (航点巡航) 状态 ----------
+        #   waypoints: 网页"多目标点"模式下依次添加的目标点 [{x, y}, ...] (map 系, m)
+        #   wp_index:  当前正在执行的航点下标 (0-based, == 已完成的点数)
+        #   wp_running: 是否正在串行巡航 (到达一点后再发下一点)
+        #   wp_dwell:  每点到达后的停留秒数 (等待时间, 到点后隔多久发下一点)
+        #   _wp_timer: 停留计时器 (threading.Timer), 停止/取消巡航时必须 cancel
+        #   用 RLock: 巡航状态查询会在持有锁的分支里再次取快照 (嵌套获取)
+        self.wp_lock = threading.RLock()
+        self.waypoints = []
+        self.wp_index = 0
+        self.wp_running = False
+        self.wp_dwell = 0.0
+        self.wp_status = 'idle'
+        self._wp_timer = None
+
         # ---------- 代价地图渲染缓存 (RGBA, 已重投影对齐底图网格) ----------
         self.costmap_lock = threading.Lock()
         self.gcm_rgba = None
@@ -1776,6 +1905,54 @@ class PgmViewer(Node):
                         return
                     self.reply(
                         200, json.dumps(viewer.handle_goal(col, row)),
+                        ctype='application/json')
+                elif parsed.path == '/waypoints':
+                    # 多目标点队列状态: {ok, items:[{x,y}], running, index,
+                    #                     dwell, status}
+                    self.reply(200, json.dumps(viewer.waypoint_state()),
+                               ctype='application/json')
+                elif parsed.path == '/waypoints_add':
+                    # 多目标点模式单击: c=&r= 像素 -> 追加航点
+                    try:
+                        col = int(q['c'][0])
+                        row = int(q['r'][0])
+                    except (KeyError, ValueError, IndexError):
+                        self.reply(400, json.dumps(
+                            {'ok': False, 'msg': '参数 c/r 无效'}),
+                            ctype='application/json')
+                        return
+                    self.reply(
+                        200, json.dumps(viewer.handle_waypoint_add(col, row)),
+                        ctype='application/json')
+                elif parsed.path == '/waypoints_del':
+                    try:
+                        index = int(q['i'][0])
+                    except (KeyError, ValueError, IndexError):
+                        self.reply(400, json.dumps(
+                            {'ok': False, 'msg': '参数 i 无效'}),
+                            ctype='application/json')
+                        return
+                    self.reply(
+                        200,
+                        json.dumps(viewer.handle_waypoint_delete(index)),
+                        ctype='application/json')
+                elif parsed.path == '/waypoints_clear':
+                    self.reply(
+                        200, json.dumps(viewer.handle_waypoint_clear()),
+                        ctype='application/json')
+                elif parsed.path == '/cruise':
+                    # 多目标点串行巡航: on=1 开始 (dwell=每点停留秒数), on=0 停止
+                    val = q.get('on', ['1'])[0]
+                    enabled = str(val).lower() not in ('0', 'false', 'off')
+                    dwell = None
+                    if 'dwell' in q:
+                        try:
+                            dwell = float(q['dwell'][0])
+                        except (ValueError, IndexError):
+                            dwell = None
+                    self.reply(
+                        200,
+                        json.dumps(viewer.handle_cruise(enabled, dwell)),
                         ctype='application/json')
                 elif parsed.path == '/cancel':
                     self.reply(
@@ -2426,7 +2603,6 @@ class PgmViewer(Node):
         if self.nav_client is None or NavigateToPose is None:
             return {'ok': False, 'stage': 'error',
                     'msg': 'nav2_msgs 不可用, 请先安装 ros-humble-nav2-msgs'}
-        action_type = NavigateToPose
         with self.history_lock:
             image = None if self.latest_history_image is None \
                 else self.latest_history_image.copy()
@@ -2452,9 +2628,24 @@ class PgmViewer(Node):
         # 目标朝向: 从当前车身位置指向目标点 (Nav2 规划器主要使用位置)
         goal_yaw = math.atan2(y - base[1], x - base[0])
 
-        # 目标点额外转发给 C++ 节点 (供其自建 A* 兜底规划器作为终点):
-        #   Nav2 的 NavigateToPose 动作不暴露话题, C++ 节点无法直接订阅, 故这里
-        #   把同一目标点以 PoseStamped 形式发布到 goal_pose_topic。
+        ok, msg = self._dispatch_goal(x, y, goal_yaw)
+        if not ok:
+            return {'ok': False, 'stage': 'error', 'msg': msg}
+        self.get_logger().info(
+            '导航目标已发送: (%.2f, %.2f) m' % (x, y))
+        return {'ok': True, 'stage': 'goal_sent',
+                'x': round(x, 3), 'y': round(y, 3)}
+
+    def _dispatch_goal(self, x, y, goal_yaw, nav_status=None):
+        """把 map 系目标点 (x, y) 下发一次 (单点与多目标点串行巡航共用)。
+
+        Nav2 NavigateToPose 动作不暴露话题, C++ 节点无法直接订阅, 故这里同时把
+        同一目标点以 PoseStamped 发布到 goal_pose_topic, 供其自建 A* 兜底规划器
+        作为终点。返回 (ok, msg)。
+        """
+        if self.nav_client is None or NavigateToPose is None:
+            return False, 'nav2_msgs 不可用, 请先安装 ros-humble-nav2-msgs'
+
         gp = PoseStamped()
         gp.header.frame_id = 'map'
         gp.header.stamp = self.get_clock().now().to_msg()
@@ -2465,7 +2656,7 @@ class PgmViewer(Node):
         if self.goal_pose_pub is not None:
             self.goal_pose_pub.publish(gp)
 
-        goal = action_type.Goal()
+        goal = NavigateToPose.Goal()
         goal.pose = PoseStamped()
         goal.pose.header.frame_id = 'map'
         goal.pose.header.stamp = self.get_clock().now().to_msg()
@@ -2475,9 +2666,8 @@ class PgmViewer(Node):
         goal.pose.pose.orientation.w = math.cos(0.5 * goal_yaw)
 
         if not self.nav_client.wait_for_server(timeout_sec=1.0):
-            return {'ok': False, 'stage': 'error',
-                    'msg': 'Nav2 动作服务 %s 不可用 '
-                           '(检查 Nav2 是否启动并激活)' % self.nav_action}
+            return False, ('Nav2 动作服务 %s 不可用 '
+                           '(检查 Nav2 是否启动并激活)' % self.nav_action)
 
         # 必须挂上回调: send_goal_async 返回的 future 若被丢弃, on_goal_response
         # 永远不会被调用 -> 目标被拒/中止的原因永远不写进 nav_status, 网页会
@@ -2485,17 +2675,14 @@ class PgmViewer(Node):
         self.nav_client.send_goal_async(goal).add_done_callback(
             self.on_goal_response)
         with self.nav_lock:
-            self.nav_status = '已发送目标, 等待 Nav2 接受'
+            self.nav_status = nav_status or '已发送目标, 等待 Nav2 接受'
             self.nav_goal = {'x': round(x, 3), 'y': round(y, 3)}
             self.goal_handle = None
             # 立刻清掉上一次的路径残留: 否则网页在"等待 Nav2 接受"期间仍画着
             # 旧绿线, 视觉上会被误判成"路径没更新 / 卡住了"
             self.global_path = None
             self.local_path = None
-        self.get_logger().info(
-            '导航目标已发送: (%.2f, %.2f) m' % (x, y))
-        return {'ok': True, 'stage': 'goal_sent',
-                'x': round(x, 3), 'y': round(y, 3)}
+        return True, ''
 
     def on_goal_response(self, future):
         """send_goal_async 完成: 记录 goal handle 并挂接结果回调"""
@@ -2504,6 +2691,7 @@ class PgmViewer(Node):
         except Exception as e:  # noqa: B902
             with self.nav_lock:
                 self.nav_status = '目标发送失败: %s' % e
+            self._wp_on_point_finished(6, '目标发送失败')
             return
         if handle is None or not handle.accepted:
             # 目标被拒最常见的原因: bt_navigator 行为树加载失败 (例如
@@ -2513,6 +2701,9 @@ class PgmViewer(Node):
                 self.nav_status = (
                     'Nav2 拒绝了目标 (常见原因: bt_navigator 行为树加载失败, '
                     '请检查 default_nav_to_pose_bt_xml 路径是否存在)')
+            # 多目标点巡航: 被拒的目标不会有 result 回调, 这里按"该点失败"跳过,
+            # 否则巡航会永远停在这一点 (每跳一次下标 +1, 不会无限重试)
+            self._wp_on_point_finished(6, '目标被 Nav2 拒绝')
             return
         with self.nav_lock:
             self.goal_handle = handle
@@ -2546,6 +2737,8 @@ class PgmViewer(Node):
         with self.nav_lock:
             self.nav_status = status_text
         self.get_logger().info('Nav2: ' + status_text)
+        # 多目标点巡航: 到达/失败后跳到下一点 (失败跳过, 成功也继续)
+        self._wp_on_point_finished(int(result.status), status_text)
 
     def handle_cancel(self):
         """取消当前导航目标 (网页右键 / 取消导航 / 取消导航选点)
@@ -2557,7 +2750,11 @@ class PgmViewer(Node):
              旧实现正是因此在刷新过页面后"按钮没有任何反应";
           3) 写 cancel_web_goal 参数清掉 C++ 节点记住的目标点并请求停车 ——
              只取消 Nav2 目标不够, startMotion 的 A* 兜底会继续朝旧目标开过去。
+        多目标点巡航进行中时, 取消导航同时终止整个巡航 (不再发下一点)。
         """
+        # 先停巡航: 否则取消当前点后, 巡航的到达回调会继续发下一个点
+        self._stop_cruise('巡航已取消 (导航目标被取消)')
+
         ok = False
         with self.nav_lock:
             handle = self.goal_handle
@@ -2600,6 +2797,216 @@ class PgmViewer(Node):
         return {'ok': ok, 'stage': 'canceled' if ok else 'idle',
                 'msg': '已取消导航 (目标点/路径已清除)'
                        if ok else '当前没有进行中的导航任务'}
+
+    # ============ 多目标点 (航点 / 串行巡航) ============
+    # 设计: 网页"多目标点"模式下单击地图只入队 (不发目标); 点"开始巡航"后按队列
+    #   顺序串行下发 NavigateToPose: 到达一点 -> 等待 wp_dwell 秒 -> 发下一点。
+    #   某点导航失败/中止 -> 跳过继续下一点; Nav2 服务不可用 -> 中止整个巡航。
+    #   复用 on_goal_response/on_nav_result/取消逻辑, 且逐点同步发 /nav_goal_pose
+    #   给 C++ A* 兜底规划器, 与单点导航行为一致。
+    def _wp_snapshot(self):
+        with self.wp_lock:
+            return {'items': [dict(p) for p in self.waypoints],
+                    'running': self.wp_running,
+                    'index': int(self.wp_index),
+                    'dwell': float(self.wp_dwell),
+                    'status': self.wp_status}
+
+    def waypoint_state(self):
+        state = self._wp_snapshot()
+        state['ok'] = True
+        return state
+
+    def _pixel_to_world_checked(self, col, row):
+        """像素 -> map 系坐标 (带地图/参数校验), 返回 (x, y, err_msg)。"""
+        with self.history_lock:
+            image = None if self.latest_history_image is None \
+                else self.latest_history_image
+        with self.set_lock:
+            meta = dict(self.map_meta)
+        if image is None:
+            return None, None, '暂无地图图像'
+        if meta['res'] is None or meta['xmin'] is None or \
+                meta['ymin'] is None:
+            return None, None, '地图参数未同步, 请稍后重试'
+        height, width = image.shape
+        if col < 0 or col >= width or row < 0 or row >= height:
+            return None, None, '点击位置超出地图'
+        x, y = self._pixel_to_world(col, row, height, meta)
+        return x, y, ''
+
+    def handle_waypoint_add(self, col, row):
+        """多目标点模式单击: 像素 -> map 系坐标, 追加到航点队列末尾"""
+        x, y, err = self._pixel_to_world_checked(col, row)
+        if err:
+            return {'ok': False, 'msg': err}
+        with self.wp_lock:
+            self.waypoints.append({'x': round(x, 3), 'y': round(y, 3)})
+            n = len(self.waypoints)
+            if not self.wp_running:
+                self.wp_status = '已添加 %d 个目标点' % n
+        self.get_logger().info(
+            '多目标点: 已添加第 %d 点 (%.2f, %.2f) m' % (n, x, y))
+        result = self.waypoint_state()
+        result['index_added'] = n - 1
+        return result
+
+    def handle_waypoint_delete(self, index):
+        """删除第 index 个航点 (0-based); 巡航中删除会导致下标前移, 已做修正"""
+        with self.wp_lock:
+            if index < 0 or index >= len(self.waypoints):
+                return {'ok': False, 'msg': '目标点下标无效'}
+            self.waypoints.pop(index)
+            # 巡航中删除当前点之前的点, 当前执行下标要跟着前移, 否则会跳点
+            if self.wp_running and index < self.wp_index:
+                self.wp_index -= 1
+            if not self.waypoints and not self.wp_running:
+                self.wp_status = 'idle'
+        result = self.waypoint_state()
+        result['ok'] = True
+        return result
+
+    def handle_waypoint_clear(self):
+        """清空全部航点 (并终止正在进行的巡航)"""
+        self._stop_cruise('已清空目标点')
+        with self.wp_lock:
+            self.waypoints = []
+            self.wp_index = 0
+            self.wp_status = 'idle'
+        result = self.waypoint_state()
+        result['ok'] = True
+        return result
+
+    def _stop_cruise(self, status_text=None):
+        """终止巡航并取消停留计时器 (不取消 Nav2 目标本身)"""
+        with self.wp_lock:
+            was_running = self.wp_running
+            self.wp_running = False
+            if self._wp_timer is not None:
+                self._wp_timer.cancel()
+                self._wp_timer = None
+            if status_text and was_running:
+                self.wp_status = status_text
+
+    def handle_cruise(self, enabled, dwell=None):
+        """开始/停止多目标点巡航
+
+        enabled=True: 从第 1 点开始串行导航 (已有巡航在跑时仅更新停留秒数);
+        enabled=False: 终止巡航并取消当前 Nav2 目标 (= 取消导航)。
+        """
+        if dwell is not None:
+            with self.wp_lock:
+                self.wp_dwell = min(60.0, max(0.0, float(dwell)))
+
+        if not enabled:
+            self._stop_cruise('巡航已停止')
+            cancel = self.handle_cancel()
+            result = self.waypoint_state()
+            result['ok'] = True
+            result['msg'] = '已停止巡航' + (
+                '' if cancel.get('ok') else ' (当前没有进行中的导航目标)')
+            result['status'] = self._wp_snapshot()['status']
+            return result
+
+        with self.wp_lock:
+            if not self.waypoints:
+                return {'ok': False, 'msg': '还没有目标点, 请先在地图上依次添加'}
+            if self.wp_running:
+                result = self.waypoint_state()
+                result['msg'] = ('巡航已在进行中 (第 %d/%d 点), 停留时间已更新为 %.1f s'
+                                 % (self.wp_index + 1, len(self.waypoints),
+                                    self.wp_dwell))
+                return result
+            self.wp_running = True
+            self.wp_index = 0
+            self.wp_status = '巡航启动'
+            if self._wp_timer is not None:
+                self._wp_timer.cancel()
+                self._wp_timer = None
+
+        self._cruise_send_current()
+        result = self.waypoint_state()
+        result['ok'] = bool(result['running'])
+        if not result['ok']:
+            result['msg'] = result['status']
+        return result
+
+    def _cruise_send_current(self):
+        """下发当前航点 (可由 HTTP 线程或停留计时器线程调用)"""
+        with self.wp_lock:
+            if not self.wp_running:
+                return
+            total = len(self.waypoints)
+            if self.wp_index >= total:
+                self.wp_running = False
+                self.wp_status = '巡航完成'
+                done = True
+                pt = None
+                index = self.wp_index
+            else:
+                done = False
+                index = self.wp_index
+                pt = dict(self.waypoints[index])
+                self.wp_status = ('巡航 %d/%d: 已发送目标, 等待 Nav2 接受'
+                                  % (index + 1, total))
+        if done:
+            self.get_logger().info('多目标点巡航完成')
+            return
+
+        base = self._base_pose()
+        goal_yaw = math.atan2(pt['y'] - base[1], pt['x'] - base[0]) \
+            if base is not None else 0.0
+        ok, msg = self._dispatch_goal(
+            pt['x'], pt['y'], goal_yaw,
+            nav_status='巡航 %d/%d: 已发送目标, 等待 Nav2 接受'
+                       % (index + 1, total))
+        if ok:
+            self.get_logger().info(
+                '多目标点: 正在前往第 %d/%d 点 (%.2f, %.2f) m'
+                % (index + 1, total, pt['x'], pt['y']))
+            return
+        # 硬错误 (Nav2 未启动/无 nav2_msgs): 终止巡航, 避免无限重试
+        with self.wp_lock:
+            self.wp_running = False
+            self.wp_status = '巡航中止: %s' % msg
+        self.get_logger().warn('多目标点巡航中止: %s' % msg)
+
+    def _wp_on_point_finished(self, status, status_text):
+        """单点导航结束回调 (on_nav_result 内调用, spin 线程, 不得阻塞)"""
+        with self.wp_lock:
+            if not self.wp_running:
+                return
+            total = len(self.waypoints)
+            self.wp_index += 1
+            finished = self.wp_index
+            arrived = int(status) == 4
+            if arrived:
+                self.wp_status = '巡航: 已到达第 %d/%d 点' % (finished, total)
+            else:
+                self.wp_status = '巡航: 第 %d/%d 点%s, 跳过' % (
+                    finished, total, status_text)
+            remaining = finished < total
+            dwell = self.wp_dwell
+            if not remaining:
+                self.wp_running = False
+                self.wp_status += '; 巡航完成'
+        if not remaining:
+            self.get_logger().info('多目标点巡航完成')
+            return
+        self._wp_schedule_next(dwell)
+
+    def _wp_schedule_next(self, delay):
+        """延迟 delay 秒后下发下一个航点 (行程/失败后的停留时间)"""
+        with self.wp_lock:
+            if not self.wp_running:
+                return
+            if self._wp_timer is not None:
+                self._wp_timer.cancel()
+            timer = threading.Timer(max(0.0, float(delay)),
+                                    self._cruise_send_current)
+            timer.daemon = True
+            self._wp_timer = timer
+        timer.start()
 
     # ---------- Nav2 路径订阅 ----------
     @staticmethod
