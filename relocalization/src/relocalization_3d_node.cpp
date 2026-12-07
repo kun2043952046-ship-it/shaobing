@@ -45,6 +45,7 @@
 #include <pcl/filters/voxel_grid.h>
 #include <pcl/io/pcd_io.h>
 #include <pcl/registration/gicp.h>
+#include <pcl/search/kdtree.h>
 
 #include <tf2_ros/transform_broadcaster.h>
 
@@ -85,6 +86,15 @@ public:
     // 裁剪后点数下限: 低于此值视为猜测落在图外, 该假设直接跳过
     source_crop_min_points_ = declare_parameter<int>(
       "source_crop_min_points", 200);
+    // ---- 选解评分: 统一口径 + 先验罚项 ----
+    //   评分 = 全点截断均方(分母固定) + w_pos*|Δxy| + w_yaw*|Δyaw|(deg)
+    //   先验锚点 = init_x/init_y/init_yaw。薄板/矩形先验图存在 180° 镜像与
+    //   多个近似极小, 单看配准残差会选到 -45°、-87° 这类错解; 罚项把结果
+    //   拉回发车点附近 (实测: 0.2 / 0.004 时 8 假设会选回 init 附近的解)。
+    score_prior_pos_weight_ = declare_parameter<double>(
+      "score_prior_pos_weight", 0.2);
+    score_prior_yaw_weight_ = declare_parameter<double>(
+      "score_prior_yaw_weight", 0.004);
     // ---- GICP ----
     gicp_max_corr_dist_ = declare_parameter<double>(
       "gicp_max_corr_dist", 2.0);
@@ -141,6 +151,7 @@ public:
       [this](const std::vector<rclcpp::Parameter> & params) {
         rcl_interfaces::msg::SetParametersResult result;
         result.successful = true;
+        bool init_updated = false;
         for (const auto & p : params) {
           if (p.get_name() == "enabled") {
             setEnabled(p.as_bool());
@@ -171,7 +182,37 @@ public:
           } else if (p.get_name() == "source_crop_min_points") {
             source_crop_min_points_ = std::max(1, static_cast<int>(
               p.as_int()));
+          } else if (p.get_name() == "score_prior_pos_weight") {
+            score_prior_pos_weight_ = std::max(0.0, p.as_double());
+          } else if (p.get_name() == "score_prior_yaw_weight") {
+            score_prior_yaw_weight_ = std::max(0.0, p.as_double());
+          } else if (p.get_name() == "init_x") {
+            init_x_ = p.as_double();
+            init_updated = true;
+          } else if (p.get_name() == "init_y") {
+            init_y_ = p.as_double();
+            init_updated = true;
+          } else if (p.get_name() == "init_yaw") {
+            init_yaw_ = p.as_double();
+            init_updated = true;
           }
+        }
+        // init_* 改动: 立即重新初始化 (重跑 8 个 yaw 假设), 并立刻按新位姿
+        //   发一版临时修正。网页"应用"一次下发三项, 这里合并成一次动作。
+        if (init_updated) {
+          {
+            std::lock_guard<std::mutex> lock(map_mutex_);
+            need_init_ = true;
+          }
+          init_guess_published_ = false;
+          if (enabled_) {
+            publishInitGuess();
+          }
+          RCLCPP_INFO(
+            get_logger(),
+            "init 位姿已热改并重新初始化: (% .3f, % .3f, % .1f deg)"
+            " -> 下次配准重跑 8 个 yaw 假设",
+            init_x_, init_y_, init_yaw_ * 180.0 / M_PI);
         }
         return result;
       });
@@ -179,8 +220,10 @@ public:
     RCLCPP_INFO(
       get_logger(),
       "3D 重定位节点启动: 先验地图 %s (mtime 轮询 %.1fs), "
-      "配准频率 %.2f Hz, 等待 enabled=true (网页锁定基准)",
-      prior_map_path_.c_str(), map_poll_period_sec_, rate_hz_);
+      "配准频率 %.2f Hz, init=(%.2f, %.2f, %.1f deg), "
+      "等待 enabled=true (网页锁定基准)",
+      prior_map_path_.c_str(), map_poll_period_sec_, rate_hz_,
+      init_x_, init_y_, init_yaw_ * 180.0 / M_PI);
   }
 
 private:
@@ -288,9 +331,14 @@ private:
       map_hi = map_hi.cwiseMax(Eigen::Vector3f(p.x, p.y, p.z));
     }
 
+    // 目标图 KD 树: 选解评分要对全部源点求最近邻 (不受裁剪影响)
+    pcl::search::KdTree<PointT>::Ptr tree(new pcl::search::KdTree<PointT>);
+    tree->setInputCloud(target);
+
     {
       std::lock_guard<std::mutex> lock(map_mutex_);
       target_cloud_ = target;
+      target_tree_ = tree;
       map_ready_ = true;
       need_init_ = true;   // 新地图 -> 下次配准走多 yaw 初始化
       init_guess_published_ = false;   // 新地图允许重新发布一次临时修正
@@ -451,6 +499,8 @@ private:
 
     Eigen::Matrix4f best_tf = Eigen::Matrix4f::Identity();
     double best_fitness = std::numeric_limits<double>::max();
+    double best_score = std::numeric_limits<double>::max();
+    double best_dxy = 0.0, best_dyaw_deg = 0.0;   // 与 init 的偏差 (日志用)
     bool converged = false;
     size_t used_points = 0;        // 最近一次参与配准的源点数 (日志用)
     size_t crop_skipped = 0;       // 裁剪后点数不足而被跳过的假设数
@@ -478,11 +528,29 @@ private:
         gicp.setInputTarget(target_cloud_);
       }
       gicp.align(aligned, guess);
-      const double fitness = gicp.getFitnessScore();
       used_points = source_in->size();   // 日志: 最近一次尝试的源点数
-      if (gicp.hasConverged() && fitness < best_fitness) {
+      if (!gicp.hasConverged()) {
+        continue;
+      }
+      // fitness 只统计"裁剪子集", 分子分母都随假设变化 -> 不能用来选解
+      //   (保留点越少的假设越容易得低分, 曾因此选中 -45° 错解)。
+      //   选解改用统一口径评分: 全部源点的截断均方 + 先验罚项(锚点 = init_*)。
+      const Eigen::Matrix4f tf = gicp.getFinalTransformation();
+      const double fitness = gicp.getFitnessScore();
+      const double fit_trunc = truncMeanSq(filtered, tf);
+      double nx, ny, nz, nyaw;
+      decomposeTf(tf, nx, ny, nz, nyaw);
+      const double dxy = std::hypot(nx - init_x_, ny - init_y_);
+      const double dyaw_deg = std::fabs(wrapAngle(nyaw - init_yaw_)) *
+        180.0 / M_PI;
+      const double score = fit_trunc +
+        score_prior_pos_weight_ * dxy + score_prior_yaw_weight_ * dyaw_deg;
+      if (score < best_score) {
+        best_score = score;
         best_fitness = fitness;
-        best_tf = gicp.getFinalTransformation();
+        best_dxy = dxy;
+        best_dyaw_deg = dyaw_deg;
+        best_tf = tf;
         converged = true;
       }
     }
@@ -503,9 +571,10 @@ private:
     if (!converged || best_fitness > gicp_fitness_max_) {
       RCLCPP_WARN_THROTTLE(
         get_logger(), *get_clock(), 3000,
-        "GICP 配准被拒绝: %s fitness=%.3f (门限 %.3f, 裁剪后 %zu 点)",
+        "GICP 配准被拒绝: %s fitness=%.3f (门限 %.3f, 裁剪后 %zu 点, "
+        "score=%.3f, 距 init %.2f m / %.1f deg)",
         converged ? "fitness 超门限," : "未收敛,", best_fitness,
-        gicp_fitness_max_, used_points);
+        gicp_fitness_max_, used_points, best_score, best_dxy, best_dyaw_deg);
       return;
     }
 
@@ -543,9 +612,10 @@ private:
     publishCorrection(get_clock()->now());
     RCLCPP_INFO_THROTTLE(
       get_logger(), *get_clock(), 3000,
-      "3D 配准成功: fitness=%.3f (裁剪后 %zu 点), "
-      "map->odom=(%.2f, %.2f, %.1f deg)%s",
-      best_fitness, used_points, corr_x_, corr_y_, corr_yaw_ * 180.0 / M_PI,
+      "3D 配准成功: fitness=%.3f (裁剪后 %zu 点), score=%.3f, "
+      "距 init %.2f m / %.1f deg, map->odom=(%.2f, %.2f, %.1f deg)%s",
+      best_fitness, used_points, best_score, best_dxy, best_dyaw_deg,
+      corr_x_, corr_y_, corr_yaw_ * 180.0 / M_PI,
       init_mode ? " [初始化]" : "");
   }
 
@@ -577,6 +647,44 @@ private:
   }
 
   // ---------------- 小工具 ----------------
+
+  // 统一口径的配准质量: 全部源点 (不受预裁剪影响) 的截断均方最近邻距离。
+  //   单点平方距离上限 = gicp_max_corr_dist^2 (图外/无对应点按上限计罚),
+  //   分母固定 = 源点数 -> 各 yaw 假设可直接比较, 不会被"裁剪子集大小"带偏。
+  double truncMeanSq(const CloudT::Ptr & src, const Eigen::Matrix4f & tf)
+  {
+    if (!src || src->empty()) {
+      return std::numeric_limits<double>::max();
+    }
+    const double cap = std::max(0.1, gicp_max_corr_dist_);
+    const double cap2 = cap * cap;
+    double sum = 0.0;
+    size_t n = 0;
+    pcl::Indices idx(1);
+    std::vector<float> d2(1);
+    std::lock_guard<std::mutex> lock(map_mutex_);
+    if (!target_tree_) {
+      return std::numeric_limits<double>::max();
+    }
+    for (const auto & p : src->points) {
+      const Eigen::Vector4f v(p.x, p.y, p.z, 1.0f);
+      const Eigen::Vector4f q = tf * v;
+      if (!std::isfinite(q.x()) || !std::isfinite(q.y()) ||
+        !std::isfinite(q.z()))
+      {
+        continue;
+      }
+      PointT pt;
+      pt.x = q.x(); pt.y = q.y(); pt.z = q.z();
+      if (target_tree_->nearestKSearch(pt, 1, idx, d2) <= 0) {
+        continue;
+      }
+      sum += std::min(static_cast<double>(d2[0]), cap2);
+      ++n;
+    }
+    return n ? sum / static_cast<double>(n)
+             : std::numeric_limits<double>::max();
+  }
 
   // 按先验图包围盒(+边距)裁剪源点云:
   //   用猜测位姿把源点 (odom 系) 变换到 map 系, 落在包围盒内的点保留其
@@ -665,6 +773,9 @@ private:
   double source_crop_xy_margin_{0.5};
   double source_crop_z_margin_{0.3};
   int source_crop_min_points_{200};
+  // 选解评分先验罚项: 分数 += w_pos*|Δxy| + w_yaw*|Δyaw(deg)|
+  double score_prior_pos_weight_{0.2};
+  double score_prior_yaw_weight_{0.004};
   double gicp_max_corr_dist_{2.0};
   int gicp_max_iter_{50};
   double gicp_fitness_max_{1.0};
@@ -688,6 +799,8 @@ private:
   CloudT::Ptr latest_cloud_;
   std::mutex map_mutex_;
   CloudT::Ptr target_cloud_;
+  // 目标图 KD 树: 选解评分对全部源点求最近邻 (不受预裁剪影响)
+  pcl::search::KdTree<PointT>::Ptr target_tree_;
   // 先验图包围盒 (map 系), 源点云预裁剪的范围来源
   Eigen::Vector3f map_min_{Eigen::Vector3f::Zero()};
   Eigen::Vector3f map_max_{Eigen::Vector3f::Zero()};

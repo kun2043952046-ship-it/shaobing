@@ -175,6 +175,29 @@ padding:1px 4px;width:92px;font:12px monospace}</style>
   <div id="pose" style="color:#fa6">pose: waiting odometry ...</div>
   <div id="fit3d" style="color:#888;font-size:13px">3D fitness: 未运行</div>
 </div>
+<!-- 3D 初始位姿: 输入框用配置文件的静态初值 (= relocalization.yaml 默认值),
+     启动时不经 GetParameters 回读节点当前值 (节点热改后这里仍是默认值)。
+     留空的输入框不提交该参数, 便于单独微调其中一项 (例如只改 yaw);
+     点击后填了的项合并为**一次** SetParameters, 节点合并成一次重新初始化
+     (重跑 8 个 yaw 假设 + 立即按新 init_* 发一版临时修正)。 -->
+<div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin:8px 0;
+            padding:6px 8px;background:#2a2a2a;border-radius:6px">
+  <span style="color:#8cf">3D 初始位姿</span>
+  <span style="font-size:12px;color:#aaa">x</span>
+  <input id="n_initx" class="numin" type="number" step="0.01" value="-4.3"
+         title="map 系 x (m); 留空=不提交该项">
+  <span style="font-size:12px;color:#aaa">m</span>
+  <span style="font-size:12px;color:#aaa">y</span>
+  <input id="n_inity" class="numin" type="number" step="0.01" value="-3.0"
+         title="map 系 y (m); 留空=不提交该项">
+  <span style="font-size:12px;color:#aaa">m</span>
+  <span style="font-size:12px;color:#aaa">yaw</span>
+  <input id="n_init_yaw" class="numin" type="number" step="1" value="90"
+         title="朝向 (度); 留空=不提交该项">
+  <span style="font-size:12px;color:#aaa">°</span>
+  <button id="initapply" style="background:#333;color:#8cf;border:1px solid #2f6f8f;border-radius:6px;padding:4px 10px;cursor:pointer">应用并重新初始化</button>
+  <span id="initstat" style="font-size:12px;color:#888">需先“锁定历史累计图” · 留空的项不提交</span>
+</div>
 <div id="plan" style="color:#8cf;font-size:13px">Nav2 导航: 单击地图发送目标点, 右键地图或按钮取消; 多目标点: 点“多目标点”后依次单击地图再“开始巡航” (需 with_nav2:=true 启动 Nav2 与 nav2_bridge)</div>
 <div style="display:flex;flex-wrap:wrap;gap:18px;align-items:flex-start;margin:10px 0">
   <div>
@@ -369,7 +392,10 @@ function applyState(s){
   if(s.op!==undefined)document.getElementById('op').value=s.op;
   if(s.lx!==undefined)document.getElementById('lx').value=s.lx;
   if(s.ly!==undefined)document.getElementById('ly').value=s.ly;
-  if(s.sf!==undefined)document.getElementById('sf').value=s.sf}
+  if(s.sf!==undefined)document.getElementById('sf').value=s.sf;
+  /* 锁定状态以服务端为准 (刷新网页/外部 ros2 param set 后仍能同步),
+     否则 3D 初始位姿表单会在已锁定时误报"请先锁定历史累计图" */
+  if(s.locked!==undefined){histLocked=!!s.locked;updateDynStat()}}
 fetch('/state').then(r=>r.json()).then(applyState).then(refresh);
 
 /* ---------- robot pose + planned path overlay (on top of map) ---------- */
@@ -1140,6 +1166,31 @@ document.getElementById('histlock').onclick=function(){
        setPlanMsg('锁定操作失败: '+(j.msg||'未知错误'),'#f66')}})
    .catch(function(){
      if(el){el.textContent='动态障碍: 请求失败';el.style.color='#f66'}})};
+/* ---------- 3D 初始位姿: 应用并重新初始化 ----------
+   未锁定历史累计图 (= 3D 节点 enabled=false) 时直接拒绝; 服务端同样兜底拒绝,
+   保证不写任何参数。留空的输入框不下发 -> 便于单独微调其中一项 (如 yaw)。 */
+function setInitStat(text,color){
+  var el=document.getElementById('initstat');
+  if(el){el.textContent=text;el.style.color=color}}
+var INIT_LABELS={init_x:'x',init_y:'y',init_yaw:'yaw'};
+document.getElementById('initapply').onclick=function(){
+  if(!histLocked){alert('请先锁定历史累计图');return}
+  var fields=[['x','n_initx'],['y','n_inity'],['yaw','n_init_yaw']];
+  var qs=[];
+  for(var i=0;i<fields.length;i++){
+    var v=document.getElementById(fields[i][1]).value.trim();
+    if(v==='')continue;                       /* 留空 = 不提交该参数 */
+    if(isNaN(parseFloat(v))){setInitStat(fields[i][0]+' 不是有效数字', '#f66');return}
+    qs.push(fields[i][0]+'='+encodeURIComponent(v))}
+  if(!qs.length){setInitStat('三项均为空, 未提交任何参数', '#fa6');return}
+  setInitStat('正在应用并重新初始化 ...', '#8cf');
+  fetch('/init3d?'+qs.join('&')).then(function(r){return r.json()})
+   .then(function(j){
+     if(j.ok){
+       var names=(j.applied||[]).map(function(n){return INIT_LABELS[n]||n});
+       setInitStat('已应用 ('+names.join(', ')+'), 节点已重新初始化', '#5f5')}
+     else{setInitStat('应用失败: '+(j.msg||'未知错误'), '#f66')}})
+   .catch(function(){setInitStat('应用请求失败', '#f66')})};
 updateDynStat();
 document.getElementById('cb_gcm').addEventListener('change',drawOverlay);
 document.getElementById('cb_lcm').addEventListener('change',drawOverlay);
@@ -1784,6 +1835,9 @@ class PgmViewer(Node):
                 elif parsed.path == '/state':
                     with viewer.set_lock:
                         state = dict(viewer.tbar)
+                    # 锁定状态 (网页刷新后据此恢复 histLocked, 3D 初始位姿表单
+                    #   与动态障碍层都依赖它)
+                    state['locked'] = bool(viewer.hist_locked)
                     self.reply(200, json.dumps(state),
                                ctype='application/json')
                 elif parsed.path == '/pose':
@@ -2049,6 +2103,15 @@ class PgmViewer(Node):
                     enabled = str(val).lower() not in ('0', 'false', 'off')
                     self.reply(200, json.dumps(
                         viewer.request_dynamic_lock(enabled)),
+                        ctype='application/json')
+                elif parsed.path == '/init3d':
+                    # 3D 初始位姿 -> 应用并重新初始化:
+                    #   网页留空的输入框不会出现在 query 里 (= 不提交该参数),
+                    #   填了的项合并成一次 SetParameters 下发。
+                    self.reply(200, json.dumps(viewer.apply_init_pose(
+                        x=q.get('x', [None])[0],
+                        y=q.get('y', [None])[0],
+                        yaw_deg=q.get('yaw', [None])[0])),
                         ctype='application/json')
                 elif parsed.path == '/hold':
                     # 占点 (hold point) 行为:
@@ -3129,6 +3192,61 @@ class PgmViewer(Node):
         ok = all(r.successful for r in future.result().results)
         return ok, ('ok' if ok else '节点拒绝参数')
 
+    def _set_double_params_3d(self, items, timeout_sec=2.0):
+        """批量热改 3D 重定位节点参数 (一次 SetParameters 请求)。
+        init_x/init_y/init_yaw 必须一次下发: 节点参数回调把同一批里的
+        init_* 改动合并成一次重新初始化 (分开下发会触发多次 need_init_ 与
+        多次临时修正发布)。返回 (ok, msg); 由 HTTP 线程调用 (轮询等待)。"""
+        if not self.set_cli_3d.service_is_ready():
+            return False, '3D 重定位节点未启动'
+        req = SetParameters.Request()
+        req.parameters = [
+            Parameter(name, Parameter.Type.DOUBLE, float(value))
+            .to_parameter_msg() for name, value in items]
+        future = self.set_cli_3d.call_async(req)
+        begin = time.time()
+        while not future.done() and time.time() - begin < timeout_sec:
+            time.sleep(0.02)
+        if not future.done() or future.result() is None:
+            return False, '参数设置超时'
+        results = future.result().results
+        if all(r.successful for r in results):
+            return True, 'ok'
+        reason = next((r.reason for r in results
+                       if not r.successful and r.reason), '节点拒绝参数')
+        return False, reason
+
+    def apply_init_pose(self, x=None, y=None, yaw_deg=None):
+        """网页顶部 "3D 初始位姿 -> 应用并重新初始化"。
+
+        空项不提交: 只有填了的项才写进 SetParameters (便于单独微调 yaw);
+        yaw 由度换算成弧度 (节点侧 init_yaw 为 rad)。
+        未锁定历史累计图 (= 3D 节点 enabled=false) 时直接拒绝, 不写任何参数。
+        返回 {ok, msg, applied: [已提交的参数名]}。
+        """
+        if not self.hist_locked:
+            return {'ok': False, 'msg': '请先锁定历史累计图', 'applied': []}
+        items = []
+        for name, raw in (('init_x', x), ('init_y', y),
+                          ('init_yaw', yaw_deg)):
+            if raw is None or str(raw).strip() == '':
+                continue
+            try:
+                value = float(raw)
+            except (TypeError, ValueError):
+                value = None
+            if value is None or not math.isfinite(value):
+                return {'ok': False, 'msg': '%s 不是有效数字' % name,
+                        'applied': []}
+            if name == 'init_yaw':
+                value = math.radians(value)
+            items.append((name, value))
+        if not items:
+            return {'ok': False, 'msg': '未填写任何项, 未提交',
+                    'applied': []}
+        ok, msg = self._set_double_params_3d(items)
+        return {'ok': ok, 'msg': msg, 'applied': [n for n, _ in items]}
+
     # ---------- 锁定/解除历史累计图 (动态障碍模式开关) ----------
     def request_dynamic_lock(self, enabled):
         """锁定/解除历史累计图, 三步联动:
@@ -3146,6 +3264,10 @@ class PgmViewer(Node):
             'dynamic_obstacle_enabled', Parameter.Type.BOOL,
             bool(enabled)).to_parameter_msg()]
         self.set_cli.call_async(req)
+        # 同步本地锁定状态: 网页紧接锁定就点"应用并重新初始化"时, 不必等
+        #   _sync_lock_state 的 1 s 轮询 (apply_init_pose 以它为门控);
+        #   若节点实际拒绝, 下一轮轮询会纠正回真实值。
+        self.hist_locked = bool(enabled)
 
         result = {'ok': True, 'locked': bool(enabled)}
 

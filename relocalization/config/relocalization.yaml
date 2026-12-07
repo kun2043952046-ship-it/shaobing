@@ -108,6 +108,13 @@ relocalization_3d:
         source_crop_xy_margin: 0.5
         source_crop_z_margin: 0.3
         source_crop_min_points: 200
+        # 选解评分 = 全点截断均方(单点上限 gicp_max_corr_dist^2, 分母固定)
+        #   + score_prior_pos_weight*|Δxy vs init| + score_prior_yaw_weight*|Δyaw vs init|(度)
+        # 先验图是 12.6x8.6 的薄板, 存在 180° 镜像与多个近似极小; 只用配准
+        #   残差会选到 -45°/-87° 这类错解 (实测)。罚项把解拉回发车点附近:
+        #   0.2 / 0.004 时 8 假设会选回 init 附近 (~+6 deg)。0 = 关闭先验。
+        score_prior_pos_weight: 0.2
+        score_prior_yaw_weight: 0.004
         gicp_max_corr_dist: 2.0
         gicp_max_iter: 50
         # 接受门限: fitness (均方对应距离, m) 超此值即拒绝本次结果
@@ -118,8 +125,11 @@ relocalization_3d:
         # ---- 发车点初始位姿基座 (map 系, m / rad) ----
         # 只在先验图加载后的首次配准 (need_init_) 生效: 以 (init_x, init_y,
         #   init_yaw) 为基座叠加 8 个 yaw 假设做 GICP, 收敛后改为跟踪本次结果,
-        #   不再使用这三个参数。运行时 ros2 param set 无效, 改完需重启节点并重新
-        #   锁定一次 (重载先验图才会回到初始化模式)。
+        #   不再使用这三个参数。
+        # 三个值支持运行期热调: 网页顶部"3D 初始位姿 -> 应用并重新初始化"
+        #   (角度用"度") 或 ros2 param set init_yaw <rad>。改动后节点立即
+        #   need_init_=true 重跑 8 个 yaw 假设, 已锁定时马上按新 init_* 发一版
+        #   临时修正, 无需重启/重新锁定。它们同时是选解评分的先验锚点。
         # 场地 (RMUL2027 3v3, 12.6x8.6 m): x ∈ [-6.30, 6.30], y ∈ [-4.30, 4.30],
         #   原点在场地中心。发车点按实测标定: x=-4.4 (距左侧墙约 1.9 m),
         #   y=-2.4 (距 ymin 约 1.9 m)。初始世界系里车头指向 +y (即导入图
